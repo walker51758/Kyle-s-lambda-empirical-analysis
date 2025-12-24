@@ -1,0 +1,19 @@
+【λ 指标的整体分布特征（原始样本）】
+
+                                    N      Mean  Variance  Skewness    Kurtosis       Max       Min
+Kyle1985_Lambda_V1              79793  0.012166  0.000120  6.896990  200.997413  0.628625  0.000004
+Aldridge_Lambda_OLS_LR          79709  0.001349  0.000005  1.227228   49.864556  0.052109 -0.080324
+Aldridge_Lambda_OLS_Trade       79815  0.005220  0.000021  3.523672   31.609842  0.150161 -0.023134
+Aldridge_Lambda_OLS_LR_Classic  79715  0.000412  0.000003 -1.297987   34.291839  0.045762 -0.035067
+
+
+【不同 λ 指标之间的相关性】
+
+                                Kyle1985_Lambda_V1  Aldridge_Lambda_OLS_LR  Aldridge_Lambda_OLS_Trade  Aldridge_Lambda_OLS_LR_Classic
+Kyle1985_Lambda_V1                        1.000000                0.286660                   0.849064                       -0.189105
+Aldridge_Lambda_OLS_LR                    0.286660                1.000000                   0.381247                        0.078119
+Aldridge_Lambda_OLS_Trade                 0.849064                0.381247                   1.000000                       -0.084545
+Aldridge_Lambda_OLS_LR_Classic           -0.189105                0.078119                  -0.084545                        1.000000
+
+
+说明：上述表格可用于论文中描述四类 λ 指标的量级、波动程度以及相互之间的一致性。

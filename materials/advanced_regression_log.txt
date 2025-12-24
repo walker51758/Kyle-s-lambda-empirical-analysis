@@ -1,0 +1,188 @@
+股票池规模: 192 只
+获取日线行情用于 r_t_plus1, overnight_ret, mom20, turnover ...
+日线行情获取完成，shape: (90240, 4)
+daily数据列名: ['open', 'close', 'volume', 'total_turnover']
+daily数据示例前5行:
+                          open  close      volume  total_turnover
+order_book_id date                                               
+600000.XSHG   2024-01-02  6.63   6.60  22066700.0     146066304.0
+              2024-01-03  6.59   6.64  18203654.0     120639706.0
+              2024-01-04  6.64   6.62  28885978.0     190580610.0
+              2024-01-05  6.60   6.68  44421387.0     296976886.0
+              2024-01-08  6.68   6.59  37520337.0     247977825.0
+日线行情获取完成，耗时 5.07 秒
+日线行情样本量: 90240 行
+获取5分钟行情用于 rv5 ... 这一步可能也较慢
+5分钟行情获取完成，耗时 20.67 秒
+5分钟行情样本量: 4331520 行
+获取行业（一级行业）信息 ...
+industry_df原始列名: ['first_industry_code', 'first_industry_name']
+industry_df形状: (192, 2)
+industry_df索引名: order_book_id
+industry_df前5行:
+              first_industry_code first_industry_name
+order_book_id                                        
+600000.XSHG           801780.INDX                  银行
+600009.XSHG           801170.INDX                交通运输
+600010.XSHG           801040.INDX                  钢铁
+600011.XSHG           801160.INDX                公用事业
+600015.XSHG           801780.INDX                  银行
+industry_df重命名后列名: ['rq_code', 'first_industry_code', 'industry_name']
+industry_df重命名后形状: (192, 3)
+行业信息获取完成，共获取 192 条记录
+获取市值数据 ...
+market_cap_df原始列名: ['market_cap_3']
+market_cap_df形状: (93120, 1)
+market_cap_df前5行:
+                          market_cap_3
+order_book_id date                    
+601899.XSHG   2024-01-02  3.288189e+11
+              2024-01-03  3.298719e+11
+              2024-01-04  3.293454e+11
+              2024-01-05  3.282923e+11
+              2024-01-08  3.238168e+11
+market_cap_df处理后列名: ['rq_code', 'date', 'market_cap']
+market_cap_df处理后形状: (93120, 3)
+市值数据获取完成，共获取 93120 条记录
+行业和市值信息获取完成，耗时 1.25 秒
+panel原始列名: ['rq_code', 'date', 'open', 'close', 'volume', 'total_turnover']
+panel形状: (90240, 6)
+panel前5行:
+       rq_code       date  open  close      volume  total_turnover
+0  600000.XSHG 2024-01-02  6.63   6.60  22066700.0     146066304.0
+1  600000.XSHG 2024-01-03  6.59   6.64  18203654.0     120639706.0
+2  600000.XSHG 2024-01-04  6.64   6.62  28885978.0     190580610.0
+3  600000.XSHG 2024-01-05  6.60   6.68  44421387.0     296976886.0
+4  600000.XSHG 2024-01-08  6.68   6.59  37520337.0     247977825.0
+合并前industry_df列名: ['rq_code', 'first_industry_code', 'industry_name']
+计算 r_t_plus1 ...
+r_t_plus1 使用 fallback 比例: 0.00%
+r_t_plus1 均值 0.0009，标准差 0.0200，缺失值 192
+计算 overnight_ret ...
+overnight_ret 均值 -0.0004，标准差 0.0112，缺失值 192
+计算 log_me ...
+log_me 均值 11.6935，标准差 0.9391，缺失值 0
+计算 mom20 ...
+mom20 均值 0.0106，标准差 0.0988，缺失值 3840
+计算 turnover ...
+turnover 均值 0.0076，标准差 0.0096，缺失值 0
+计算 rv5（5 分钟已实现波动率） ...
+RV5计算进度: 10.0% (9024/90240)
+RV5计算进度: 20.0% (18048/90240)
+RV5计算进度: 30.0% (27072/90240)
+RV5计算进度: 40.0% (36096/90240)
+RV5计算进度: 50.0% (45120/90240)
+RV5计算进度: 60.0% (54144/90240)
+RV5计算进度: 70.0% (63168/90240)
+RV5计算进度: 80.0% (72192/90240)
+RV5计算进度: 90.0% (81216/90240)
+RV5计算进度: 100.0% (90240/90240)
+RV5计算完成，耗时 28.24 秒
+rv5 观测数 90240，均值 0.000355，标准差 0.000585
+rv5 均值 0.000355，标准差 0.000585，缺失值 0
+最终样本量: 90240 行，股票数 192，日期数 470
+已将变量面板保存至: c:\Users\Lenovo\Desktop\workspace\hf_groupwork\lambda_data\market_variables_panel.csv
+① 数据准备（合并 lambda 与市场变量）
+合并后样本量 45998，股票数 192，日期数 240
+Winsorize 后 Kyle1985_Lambda_V1 均值 0.0111，标准差 0.0101
+overnight_ret 标准化后日度截面均值 ~ 0.0000, 方差 ~ 1.0000
+log_me 标准化后日度截面均值 ~ 0.0000, 方差 ~ 1.0000
+mom20 标准化后日度截面均值 ~ -0.0000, 方差 ~ 1.0000
+rv5 标准化后日度截面均值 ~ -0.0000, 方差 ~ 1.0000
+turnover 标准化后日度截面均值 ~ 0.0000, 方差 ~ 1.0000
+清洗缺失后样本量 44472 (原始 45998)，股票数 192，日期数 232
+② 多重共线检测
+初始 VIF: 
+                  feature       VIF
+0  Kyle1985_Lambda_V1_res  1.000000
+1         overnight_ret_z  1.003126
+2                log_me_z  1.098475
+3                 mom20_z  1.239688
+4                   rv5_z  1.568472
+5              turnover_z  1.564466
+VIF 最大值 1.57
+VIF 检查通过
+VIF值解读：
+• VIF < 5：变量间多重共线性较弱，模型稳定
+• 5 ≤ VIF < 10：存在中等多重共线性，需关注
+• VIF ≥ 10：存在严重多重共线性，应移除变量
+• 当前最大VIF 1.57，所有变量VIF均小于5，多重共线性问题不显著
+③ 构造时间和行业固定效应
+设计矩阵秩 260，总列数 260
+④ 固定效应回归与双向聚类标准误
+对齐后：dependent观测值 44472，exog观测值 44472
+双向聚类 β₁ = 0.013213, t = 0.28
+R² = 0.2333，样本量 44472，股票数 192，日期数 232
+⑤ 经济显著性：基于 lambda_res 的 Q5-Q1 组合
+Q5–Q1 组合收益 3.38 bps, t = 0.72, 日均换手 0.0%, 日均容量 0.0
+⑥ 稳健性检验
+原始 lambda β₁ = 0.063042，变化 0.049829
+剔除 overnight_ret 后 β₁ = 0.013466，变化 0.000253
+================================================================================
+开始对因子 Kyle1985_Lambda_V1 的回归与稳健性检验
+[Kyle1985_Lambda_V1] 初始 VIF:
+                  feature       VIF
+0  Kyle1985_Lambda_V1_res  1.000000
+1         overnight_ret_z  1.003126
+2                log_me_z  1.098475
+3                 mom20_z  1.239688
+4                   rv5_z  1.568472
+5              turnover_z  1.564466
+[Kyle1985_Lambda_V1] VIF 最大值 1.57
+[Kyle1985_Lambda_V1] VIF 检查通过
+[Kyle1985_Lambda_V1] 双向聚类 β₁ = 0.013213, t = 0.28, R² = 0.2333
+[Kyle1985_Lambda_V1] Q5–Q1 组合收益 3.38 bps, t = 0.72
+[Kyle1985_Lambda_V1] 原始 lambda β₁ = 0.063042, t = 1.14, 变化 0.049829
+================================================================================
+开始对因子 Aldridge_Lambda_OLS_LR 的回归与稳健性检验
+[Aldridge_Lambda_OLS_LR] 初始 VIF:
+                      feature       VIF
+0  Aldridge_Lambda_OLS_LR_res  1.000000
+1             overnight_ret_z  1.003126
+2                    log_me_z  1.098475
+3                     mom20_z  1.239688
+4                       rv5_z  1.568472
+5                  turnover_z  1.564466
+[Aldridge_Lambda_OLS_LR] VIF 最大值 1.57
+[Aldridge_Lambda_OLS_LR] VIF 检查通过
+[Aldridge_Lambda_OLS_LR] 双向聚类 β₁ = -0.004471, t = -0.25, R² = 0.2333
+[Aldridge_Lambda_OLS_LR] Q5–Q1 组合收益 1.10 bps, t = 0.33
+[Aldridge_Lambda_OLS_LR] 原始 lambda β₁ = 0.042176, t = 0.96, 变化 0.046647
+================================================================================
+开始对因子 Aldridge_Lambda_OLS_Trade 的回归与稳健性检验
+[Aldridge_Lambda_OLS_Trade] 初始 VIF:
+                         feature       VIF
+0  Aldridge_Lambda_OLS_Trade_res  1.000000
+1                overnight_ret_z  1.003126
+2                       log_me_z  1.098475
+3                        mom20_z  1.239688
+4                          rv5_z  1.568472
+5                     turnover_z  1.564466
+[Aldridge_Lambda_OLS_Trade] VIF 最大值 1.57
+[Aldridge_Lambda_OLS_Trade] VIF 检查通过
+[Aldridge_Lambda_OLS_Trade] 双向聚类 β₁ = 0.075505, t = 0.64, R² = 0.2334
+[Aldridge_Lambda_OLS_Trade] Q5–Q1 组合收益 7.01 bps, t = 1.49
+[Aldridge_Lambda_OLS_Trade] 原始 lambda β₁ = 0.193868, t = 1.38, 变化 0.118363
+================================================================================
+开始对因子 Aldridge_Lambda_OLS_LR_Classic 的回归与稳健性检验
+[Aldridge_Lambda_OLS_LR_Classic] 初始 VIF:
+                              feature       VIF
+0  Aldridge_Lambda_OLS_LR_Classic_res  1.000000
+1                     overnight_ret_z  1.003126
+2                            log_me_z  1.098475
+3                             mom20_z  1.239688
+4                               rv5_z  1.568472
+5                          turnover_z  1.564466
+[Aldridge_Lambda_OLS_LR_Classic] VIF 最大值 1.57
+[Aldridge_Lambda_OLS_LR_Classic] VIF 检查通过
+[Aldridge_Lambda_OLS_LR_Classic] 双向聚类 β₁ = -0.153966, t = -2.20, R² = 0.2335
+[Aldridge_Lambda_OLS_LR_Classic] Q5–Q1 组合收益 -0.87 bps, t = -0.31
+[Aldridge_Lambda_OLS_LR_Classic] 原始 lambda β₁ = 0.247249, t = 1.28, 变化 0.401215
+================================================================================
+各 λ 因子回归与组合收益汇总：
+                        lambda  beta_res     t_res       R2  Q5_Q1_bps   Q5_Q1_t  beta_raw    t_raw
+            Kyle1985_Lambda_V1  0.013213  0.275405 0.233313   3.380447  0.717244  0.063042 1.136129
+        Aldridge_Lambda_OLS_LR -0.004471 -0.247723 0.233309   1.098887  0.329821  0.042176 0.955084
+     Aldridge_Lambda_OLS_Trade  0.075505  0.636328 0.233351   7.012322  1.491204  0.193868 1.376172
+Aldridge_Lambda_OLS_LR_Classic -0.153966 -2.204106 0.233459  -0.867700 -0.312272  0.247249 1.277328
+λ 因子比较汇总表已保存至: c:\\Users\\Lenovo\\Desktop\\workspace\\hf_groupwork\\backtest_results\\cross_sectional_regression_result\\lambda_factor_compare_summary.csv

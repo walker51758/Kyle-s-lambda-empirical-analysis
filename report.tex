@@ -1,0 +1,1430 @@
+﻿% 课程项目报告：A股市场中 Kyle's λ 与修正 Kyle's λ 的估计与预测能力分析
+
+\documentclass[12pt,a4paper]{article}
+
+% 基本编码与中文支持（根据实际编译环境调整）
+\usepackage{ctex}
+
+% 数学与格式
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{geometry}
+\usepackage{setspace}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{xurl}  % 增强的 URL 断行支持
+\usepackage{float}
+\renewcommand{\normalsize}{\fontsize{12pt}{18pt}\selectfont}
+\usepackage{multirow} 
+\usepackage{caption}
+% 允许长变量名在下划线处断行
+\makeatletter
+\newcommand{\breaktt}[1]{%
+  \begingroup
+  \ttfamily
+  \def\_{\textunderscore\allowbreak}%
+  \scantokens{#1\noexpand}%
+  \endgroup
+}
+\makeatother
+
+\geometry{left=2.5cm,right=2.5cm,top=2.5cm,bottom=2.5cm}
+\onehalfspacing
+
+\title{A股市场中 Kyle's $\lambda$ 与修正 Kyle's $\lambda$ 的估计与预测能力分析}
+\author{许子涵~ 董安愉~ 冼名儒~ 武玉正}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section{文献综述}
+\subsection{Kyle 模型与早期理论和实证研究}
+\hyperref[ref:kyle1985]{Kyle (1985)} 的论文《Continuous Auctions and Insider Trading》奠定了现代市场微观结构理论中价格形成与信息不对称分析的基石。该研究构建了一个由风险中性做市商、拥有私有信息的知情交易者以及流动性驱动的噪声交易者构成的动态博弈框架。其核心逻辑在于：为了维持市场有效性（即价格能包含所有从订单流中推断出的信息），做市商设定的价格必须等于资产价值对总订单流的条件期望。
+
+在这一框架下的连续竞价均衡中，Kyle 推导出了衡量市场深度的关键参数 $\lambda$ 的理论解析解：$$\lambda = \sqrt{\frac{\Sigma_0}{\sigma_u^2}}$$
+
+其中，$\Sigma_0$ 代表私有信息的方差（即信息不对称程度），而 $\sigma_u^2$ 代表噪声交易的方差（即非知情交易提供的流动性掩护）。这一公式深刻地揭示了 $\lambda$ 的经济本质：它是“信噪比”的一种度量。$\Sigma_0$ 越大，意味着内幕消息越重大，做市商为了自我保护必须提高价格敏感度（$\lambda$ 增大）；反之，$\sigma_u^2$ 越大，意味着市场中有更多的噪声交易者“掩护”了知情交易，做市商难以分辨订单来源，因而能够提供更优的流动性（$\lambda$ 减小）。
+
+Kyle 在论文中为后世将这一理论解转化为实证方法提供了严格的数学基础。本文假设知情交易者的私有信号与噪声交易者的订单流均服从联合正态分布。根据统计学中的正态投影定理（Projection Theorem），如果变量服从联合正态分布，那么一个变量对另一个变量的条件期望在数学形式上必然是线性的。这意味着，做市商基于订单流 $x$ 对资产价值 $v$ 的最佳估计（即定价函数 $P(x)$），必然呈现为线性方程：$$\Delta P = \lambda \cdot x$$
+
+其中 $x$ 为净订单流（Net Order Flow）。
+
+这一数学推论具有极强的实证指导意义——它证明了在 Kyle 的假设下，通过线性回归（OLS）来求解 $\lambda$ 不仅是可行的，而且是统计上最优的估计方法。这直接赋予了后续学者利用历史交易数据回归（即用价格变化 $\Delta P$ 对净成交量 $x$ 进行回归）来估算 $\lambda$ 的理论合理性。
+
+Kyle 模型属于上世纪后半期微观市场结构学者对 “为什么交易是有成本的？”（“为什么会有买卖价差？”）这一问题的讨论的一部分。解答的进路可分为两个阵营：存货模型和信息模型。以 \hyperref[ref:hollandstoll1983]{Ho 和 Stoll (1983)} 为代表的存货模型认为买卖价差是对做市商承担存货价格波动风险的补偿；以 \hyperref[ref:glostenmilgrom1985]{Glosten 和 Milgrom (1985)} 为代表的信息模型认为买卖价差是对做市商承担 “被知情交易者逆向选择” 风险的补偿。显然，Kyle 模型是信息流派的一员。它与 \hyperref[ref:glostenmilgrom1985]{Glosten 和 Milgrom (1985)} 的区别是它的知情交易者会策略性地隐藏交易量，而后者只是随机出现。
+
+在 \hyperref[ref:glostenmilgrom1985]{Glosten 和 Milgrom (1985)} 以及 \hyperref[ref:kyle1985]{Kyle (1985)} 奠定的基础之上，诸多学者尝试建立相似的模型以捕捉市场微观结构的更细微特征。\hyperref[ref:easleyohara1987]{Easley 和 O'Hara (1987)} 将分析视角从单纯的买卖方向拓展到了交易规模，他们构建了一个允许知情交易者选择交易量的模型。与此同时，\hyperref[ref:glosten1989]{Glosten (1989)} 放宽了做市商完全竞争的假设，考察了垄断做市商在面对知情交易者时的定价策略。\hyperref[ref:hasbrouck1991]{Hasbrouck (1991)} 在验证他的向量自回归 (VAR) 方法有效时，也建立了一个简化的微观结构模型，形式上几乎与 \hyperref[ref:kyle1985]{Kyle (1985)} 等价。
+
+这一时期的实证文献无一例外使用了前述“基于成交量做OLS回归”的思路来估算lambda。由于没有level2高频数据，在处理“净成交量”这一概念时，学者们往往采用 \hyperref[ref:leeready1991]{Lee 和 Ready (1991)} 提出的经典分类算法（Lee-Ready算法）-----如果成交价高于当前的买一卖一中点价，判定为买方主动（买方向上吃单），反之亦然。\hyperref[ref:holthausen1987]{Holthausen, Leftwich 和 Mayers (1987)} 率先考察大宗商品市场中不同规模的交易对价格的冲击。紧随其后，\hyperref[ref:glostenharris1988]{Glosten 和 Harris (1988)} 将这一逻辑推广至全市场，将买卖价差分解为存货成本与逆向选择成本，证实了后者显著依赖于已实现的成交量。\hyperref[ref:brennansubrahmanyam1996]{Brennan 和 Subrahmanyam (1996)} 通过日内数据估算了大量个股的非流动性参数 $\lambda$，并在横截面上发现小盘股因信息不对称程度更高，其单位交易引发的价格冲击显著更大。\hyperref[ref:madhavan1997]{Madhavan 等 (1997)} 则进一步构建了一个结构化模型，其中“标准化成交方向”的系数即为Kyle's $\lambda$的等价物。至此，学术界建立了一套基于逐笔成交流的 $\lambda$ 估算标准范式。
+
+\subsection{Aldridge的修正Kyle's $\lambda$}
+
+在梳理21世纪学者们对Lambda概念的拓展前，我们先行介绍Aldridge提出的所谓“修正Kyle's $\lambda$”。
+
+我们认为，Aldridge 的“修正”建立在对 Kyle (1985) 原始文献的误读之上，其在理论本质上并未对 Kyle 模型进行任何更新。 Aldridge 在阐述其模型动机时，错误地将 Kyle 原文中的核心变量“净订单流”（Net Order Flow）解释为“t时刻最佳买价和最佳卖价上的挂单量之差” ("difference between sizes recorded at the best bid and best ask quotes") \hyperref[ref:aldridge2013]{(Aldridge, 2013)}。学界确有针对这一概念的研究，以Cont等2014年的论文为代表\hyperref[ref:contkukanovstoikov2014]{(Cont et al., 2014)}，被称为“OFI（Order Flow Imbalance）流派”。然而，正如前文所述，Kyle 模型中的自变量 $x$ 始终明确指代已实现的、带符号的净成交量，而非静态的报价深度。
+
+基于这一误解，\hyperref[ref:aldridge2013]{Aldridge (2013)} 提出应当用“买方发起成交量与卖方发起成交量之差”来作为 $\lambda$ 的解释变量。这一所谓的“修正定义”，实际上恰恰是回归到了 Kyle (1985) 最初的原意。因此，从变量定义的经济学本质来看，Aldridge 并没有更改任何东西。她真正的工作在于将这一概念工程化。面对高频交易中对计算速度的极致追求，Aldridge 放弃了学术界严谨但耗时的长周期 OLS 回归，转而构建了一个简化的、基于快照数据的实时计算框架。她将 $\lambda$ 处理为一个即时的斜率比率，即：$$\lambda_{Aldridge} = \frac{\Delta P_t}{V_t^{Buy} - V_t^{Sell}}$$
+
+从经济含义上看，Kyle's $\lambda$本质上是信息成本，衡量做市商因恐惧内幕信息（逆向选择）而调整价格的敏感度；而 Aldridge 的修正指标更接近于即时冲击成本。这种处理方式虽然在理论推导上存在逻辑闭环（修正了一个本不存在的“挂单量定义”错误），但它成功地将抽象的逆向选择成本转化为了高频交易员可以直接在盘口观察并利用的实时指标，我们推测这才是 Aldridge 模型在业界流行的真实原因。
+
+\subsection{$\lambda$在21世纪的演进}
+
+进入 21 世纪，随着微观数据的精细化，研究主要沿着三个维度对$\lambda$进行拓展：函数形式的非线性修正、时间参考系的重构、以及将\(\lambda\)的概念应用于更广阔的分析主体。
+
+首先，针对价格冲击的非线性特征，实证研究挑战了“线性不变”假设。\hyperref[ref:kempfkorn1999]{Kempf 和 Korn (1999)} 利用神经网络模型发现大额交易的边际价格冲击呈现显著的非线性递减特征。\hyperref[ref:dufourengle2000]{Dufour 和 Engle (2000)} 在 VAR 模型中引入交易间隔，发现冲击强度与交易速度正相关。更为系统的修正来自 \hyperref[ref:kyleobizhaeva2016]{Kyle 和 Obizhaeva (2016)}，他们基于微观结构不变性假说提出了“平方根法则”，指出绝大多数交易的冲击成本呈现出 $\Delta P \propto \sqrt{Q}$ 的凹函数形态（Concave），即单位冲击随规模增加而边际递减，仅在极端大单下回归线性。由此平方根模型成为研究这一问题的主流范式，同时表明其是修正模型偏差、提升$\lambda$估计精度的必然路径。
+
+很大程度上源自这一分析，但比 “非线性\(\lambda\)” 本身更彻底和深刻的变革是，学者们开始反思 “物理时间” 在流动性测量中的适用性，转而寻求更能反映市场内在节奏的参考系。物理时间被视为一把刻度失效的尺子——热门股一分钟内的博弈密度可能远超冷门股数日的总和，市场本质上是在以交易活动为刻度的内生时间中演进。于是，正如前文所述，\hyperref [ref:dufourengle2000]{Dufour 和 Engle (2000)} 率先将交易久期引入模型，发现交易速度越快，\(\lambda\) 值越大。\hyperref[ref:kyleobizhaeva2016]{Kyle 和 Obizhaeva (2016)} 进一步提出了基于“商业时间”（Business Time）的参考系，认为时间流逝应取决于“赌注”的到达频率，并据此构建了剥离物理时间噪音的非流动性指标$L = \left( \frac{\sigma^2 P}{V} \right)^{1/3}$，即对1985年论文的非流动性指标理论解$\lambda = \sqrt{\Sigma_0/\sigma_u^2}$ \hyperref[ref:kyle1985]{(Kyle, 1985)}  进行了升级。类似地，\hyperref[ref:barardehi2019]{Barardehi, Bernhardt 和 Davies (2019)} 提出了“交易时间”（Trade Time）概念，通过按固定累计成交量而非钟表时间切分窗口，有效解决了高频环境下算法拆单导致的测量偏差。
+
+最后，Kyle's $\lambda$ 的概念被推广至更广泛的资产类别与宏观市场。早在本世纪初，\hyperref[ref:chordia2002]{Chordia, Roll 和 Subrahmanyam (2002)} 就将 Kyle 逻辑应用至大盘层面，计算了市场总订单流失衡对指数收益率的冲击系数，即“市场的 Kyle's $\lambda$”。\hyperref[ref:makarovschoar2020]{Makarov 和 Schoar (2020)} 在加密货币市场验证了 $\lambda$ 在去中心化环境下的适用性。而 \hyperref[ref:gabaixkoijen2021]{Gabaix 和 Koijen (2021)} 提出的“缺乏弹性的市场假说”则计算了机构资金流对股市总市值的乘数效应（Multiplier $\approx 5$），将 $\lambda$ 升维为衡量宏观价格弹性的核心因子。
+
+\subsection{作为因子的Kyle's $\lambda$}
+
+本研究的主线之一为\(\lambda\)的因子化，因此有必要回顾\(\lambda\)作为收益率因子，尤其是高频因子低频化的相关文献。根据 \hyperref [ref:amihudmendelson1986]{Amihud 和 Mendelson (1986)} 提出的流动性溢价理论，投资者在买入非流动性资产时会要求更高的预期回报以补偿其承担的交易成本。因此，理论上\(\lambda\)（作为交易成本的直接度量）应当与股票的未来收益率呈现显著的正相关关系。这一理论假说构成了本文检验\(\lambda\)预测能力的经济学基础。
+
+学界和业界并没有直接将\(\lambda\)作为收益率因子的先例，但是与之高度相关的 “Amihud 非流动性比率（ILLIQ）” 却有诸多相关案例。\hyperref [ref:amihud2002]{Amihud (2002)} 在其论文中提出这一指标，旨在用 “单位交易额带来的绝对价格变化” 来代理价格冲击：$$ILLIQ_{i,t} = \frac{1}{D_{i,t}} \sum_{d=1}^{D_{i,t}} \frac{|R_{i,t,d}|}{VOL_{i,t,d}}$$
+
+其中，\(|R_{i,t,d}|\)是股票i在第d天的绝对收益率，\(VOL_{i,t,d}\)是当日的成交金额。
+
+\hyperref [ref:hasbrouck2009]{Hasbrouck (2009)} 和 \hyperref [ref:goyenko2009]{Goyenko 等 (2009)} 的研究表明，在低频数据构建的各类流动性指标中，Amihud 指标与基于高频微观数据估算的 Kyle's $\lambda$的相关性最高（相关系数常超过 0.8）。这使得 Amihud 指标成为了 Kyle's \(\lambda\)在低频领域的最佳代理变量。
+
+随着高频交易数据的普及，简单的日度 Amihud 指标逐渐暴露出颗粒度不足的问题。在日内价格波动剧烈且成交量分布呈 U 型的 A 股市场，仅使用收盘价和日成交量会丢失大量关于盘口厚度和瞬时冲击的信息。这促使了如广发证券等机构开始探索基于分钟线甚至 Tick 数据构建的 “高频 Amihud” 因子。
+
+\hyperref[ref:guangfa2021]{广发证券 (2021)} 基于分钟级数据构建经 MA5 平滑的 Amihud 因子，在全市场（2010-2021）实现了 IC 均值 6.57\%、年化 ICIR 3.68 及多空收益 36.22\% 的优异表现。类似地，\hyperref[ref:cicc2024]{中金公司 (2024)} 的 liq\_amihud\_1min 因子在 2018-2023 年间也录得 33\%-40\% 的年化多空收益，且验证了其在中小市值样本中的显著优势。
+
+然而，本文严格复现该逻辑并在沪深 300（2018-2025）进行的回测结果远逊于研报，这为后文 $\lambda$ 实证结果的平庸提供了合理预期。该因子的 IC 均值仅 0.32\%，ICIR 0.02，虽有多空收益 4.46\% 但最大回撤高达 -47.46\%。这一反差主要归因于三个层面：首先，沪深 300 样本缺乏支撑该因子表现的中小市值非流动性溢价；其次，无法复现券商研报中未公开的工程化微调参数；最后，随着高频因子近年来逐渐拥挤，其超额收益不可避免地出现了衰减。
+
+	\begin{figure}[htbp]  % h(当前位置)t(页顶)b(页底)p(单独页)
+		\centering
+		\includegraphics[width=0.8\textwidth]{image/Amihud_backtest.png}
+		\caption{Amihud因子回测表现}
+	\end{figure}
+
+\section{实证估计与特征分析}
+
+本节首先对本文在 A 股沪深300成分股样本上构造的四类流动性指标的计算过程进行系统说明，分别对应 Kyle(1985) 提出的理论型 Kyle's $\lambda$，以及 Aldridge(2012) 框架下基于不同订单流度量的三个 OLS 版本。
+
+\subsection{四种 $\lambda$ 指标的构造方法}
+
+\begin{enumerate}
+    \item \breaktt{Kyle1985\_Lambda\_V1}；
+    \item \breaktt{Aldridge\_Lambda\_OLS\_LR}（基于买卖盘挂单量的回归版 $\lambda$）；
+    \item \breaktt{Aldridge\_Lambda\_OLS\_Trade}（基于逐笔成交真实主动买卖的回归版 $\lambda$）；
+    \item \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic}（基于 Lee--Ready 经典规则估计主动方向的回归版 $\lambda$）。
+\end{enumerate}
+所有指标的计算均基于 5 分钟频率的高频数据，并在构造阶段对价格和订单流进行了标准化处理，以弱化价格水平和成交量规模差异对横截面比较的干扰。下面依次介绍各指标的样本构造思路、核心变量定义与具体估计步骤。
+
+\subsubsection{Kyle1985\_Lambda\_V1：理论型 Kyle's $\lambda$ 的离散化估计}
+
+Kyle(1985) 模型中，单一资产的价格冲击系数 $\lambda$ 定义为
+\begin{equation}
+\lambda = \sqrt{\frac{\Sigma_0}{\sigma_u^2}},
+\end{equation}
+其中 $\Sigma_0$ 表示有关资产真实价值的私人信息初始方差，$\sigma_u^2$ 表示噪声交易的瞬时方差。基于交易日内的 5 分钟高频数据，我们对上述两个方差项进行了离散化估计。
+
+首先，在价格端，我们将每个交易日视为一个信息到达过程，在日内 5 分钟 K 线层面，用每个时间窗的收盘价和开盘价近似刻画 ``真实价值'' 与 ``初始价格'' 的偏离。具体地，对每只股票 $i$，在给定交易日内构造每个 5 分钟时间窗的收益率
+\begin{equation}
+R_{i,t} = \frac{P^{\text{close}}_{i,t} - P^{\text{open}}_{i,t}}{P^{\text{open}}_{i,t}},
+\end{equation}
+并利用基于 Level-2 快照数据生成的 5 分钟 K 线计算该日内收益率的样本方差，记为
+\begin{equation}
+\widehat{\Sigma}_{0,i} = \operatorname{Var}_t\bigl(R_{i,t}\bigr),
+\end{equation}
+其次，在订单流端，为识别噪声交易成分，脚本利用基于逐笔成交数据整合得到的 5 分钟 K 线，从中提取标准化净订单流。对于每个 5 分钟时间窗，脚本根据成交买卖订单号大小判断主动方，将买方晚到的成交量记为主动买成交量 $S^a_{i,t}$，卖方晚到的记为主动卖成交量 $S^b_{i,t}$，并据此构造标准化的订单不平衡指标
+\begin{equation}
+\text{OIB}_{i,t} = \frac{S^a_{i,t} - S^b_{i,t}}{S^a_{i,t} + S^b_{i,t}},
+\end{equation}
+其取值范围理论上限定在 $[-1,1]$，因而不依赖于绝对成交量水平。
+
+在此基础上，脚本将 $\text{OIB}_{i,t}$ 视为总订单流 $O_{i,t}$ 的标准化形式，并通过对时间序列做滑动平均来剥离内幕交易的趋势成分。具体地，对每只股票 $i$，在交易日内按时间顺序计算
+\begin{align}
+\text{MA}_{i,t} &= \frac{1}{L}\sum_{\ell=0}^{L-1} \text{OIB}_{i,t-\ell}, \\[4pt]
+\text{Noise}_{i,t} &= \text{OIB}_{i,t} - \text{MA}_{i,t},
+\end{align}
+其中窗口长度设定为 $L=5$，对应约 25 分钟的时间跨度。这里，$\text{MA}_{i,t}$ 被解释为由知情交易驱动的平滑趋势成分，而残差项 $\text{Noise}_{i,t}$ 则近似代表噪声交易的随机波动。随后，脚本以 $\text{Noise}_{i,t}$ 的样本方差作为噪声交易方差的估计：
+\begin{equation}
+\widehat{\sigma}_{u,i}^2 = \operatorname{Var}_t\bigl(\text{Noise}_{i,t}\bigr).
+\end{equation}
+需要指出的是，由于收益率和订单不平衡指标均以 5 分钟为单位度量，脚本在实现时保持两者在同一时间尺度上计算方差，从而避免了额外的年化或时间缩放处理。
+
+最终，对于每只样本股票，理论型 Kyle's $\lambda$ 的估计值记为 \breaktt{Kyle1985\_Lambda\_V1}，其计算公式为
+\begin{equation}
+\widehat{\lambda}^{\text{Kyle}}_i = \sqrt{\frac{\widehat{\Sigma}_{0,i}}{\widehat{\sigma}_{u,i}^2}},
+\end{equation}
+
+\subsubsection{Aldridge\_Lambda\_OLS\_LR：基于挂单量的 OLS 回归版 $\lambda$}
+
+在 Aldridge(2012) 框架下，流动性指标 $\lambda$ 可以通过收益率对订单流不平衡的线性回归系数来估计。我们在 5 分钟 K 线层面采用 Level-2 买卖盘挂单量构造标准化净订单流，并回归到同期收益率上。具体而言，对每只股票 $i$、每个 5 分钟时间窗 $t$，首先从快照数据聚合得到该时间窗内买一挂单量的平均值 $\text{BidVol}_{i,t}$ 与卖一挂单量的平均值 $\text{AskVol}_{i,t}$，并在此基础上定义标准化的挂单量不平衡指标
+\begin{equation}
+\text{NVOL}^{\text{LR}}_{i,t} = \frac{\text{AskVol}_{i,t} - \text{BidVol}_{i,t}}{\text{AskVol}_{i,t} + \text{BidVol}_{i,t}},
+\end{equation}
+该指标同样被缩放至 $[-1,1]$ 区间，以剔除不同股票绝对挂单规模差异的影响。本文采用 $\text{AskVol}-\text{BidVol}$ 的符号约定：当 $\text{NVOL}^{\text{LR}}_{i,t}>0$ 时表示卖盘相对更厚。我们在 A 股样本中观察到，卖方深度更厚的时段往往对应更高的短期收益率，可将其理解为 ``流动性供给/磁吸效应''：充足的被动流动性降低了对手方成交的边际冲击成本，从而更容易吸引主动买单进入并推动价格上行。需要强调的是，这一经验方向与 Cont 等(2014) 在成熟市场基于 OFI 的结果（卖方深度增加通常对应负向价格冲击）形成对照，提示 A 股中被动流动性供给对短期价格发现具有更重要的作用。基于该符号约定，后续回归中 $\lambda^{\text{LR}}_i$ 的正值可自然解释为 ``流动性冲击强度''。
+
+随后，我们以 5 分钟收益率 $R_{i,t}$ 为被解释变量，以 $\text{NVOL}^{\text{LR}}_{i,t}$ 为解释变量，构建单变量的横截面--时间序列回归：
+\begin{equation}
+R_{i,t} = \alpha_i + \lambda^{\text{LR}}_i\, \text{NVOL}^{\text{LR}}_{i,t} + \varepsilon_{i,t},
+\end{equation}
+其中 $\alpha_i$ 为截距项，$\lambda^{\text{LR}}_i$ 为本方法下的流动性冲击系数估计。脚本对每只股票分别进行 OLS 估计，得到样本期内的回归系数及其标准误、t 统计量和 p 值，并将$\widehat{\lambda}^{\text{LR}}_i$
+记录为变量 \breaktt{Aldridge\_Lambda\_OLS\_LR}。直观上，当 $\widehat{\lambda}^{\text{LR}}_i$ 为正且显著时，说明在该股票上，卖盘挂单相对更厚（即 $\text{NVOL}^{\text{LR}}_{i,t}>0$）通常与短期收益率上行相伴，反映被动流动性供给变化对价格的线性冲击；若该系数接近零或不显著，则表明挂单量不平衡对短期收益率的解释力有限。
+
+\subsubsection{Aldridge\_Lambda\_OLS\_Trade：基于逐笔成交主动买卖的 OLS 回归版 $\lambda$}
+
+与上一小节基于挂单数据构造订单流不同，我们在这里利用逐笔成交数据中买卖订单号的先后顺序来识别真实的主动买卖方向。对每一笔成交记录，如果买方订单号晚于卖方订单号，则将该成交量计入主动买成交量 $S^a$；反之，则计入主动卖成交量 $S^b$。在 5 分钟聚合层面，对于股票 $i$ 与时间窗 $t$，构造该窗内的总成交量 $V_{i,t}$ 以及主动买卖成交量的差额，并定义标准化净订单流
+\begin{equation}
+\text{NVOL}^{\text{Trade}}_{i,t} = \frac{S^a_{i,t} - S^b_{i,t}}{V_{i,t}}.
+\end{equation}
+由于分子被总成交量归一化，$\text{NVOL}^{\text{Trade}}_{i,t}$ 亦落在 $[-1,1]$ 之间，且直接反映在该时间窗内成交是由哪一侧主动发起以及主动程度的强弱。当该指标为正时，说明在当前 5 分钟窗口内，买方主动成交量占优，市场买压较强；若为负，则说明卖压主导成交。
+
+在构造完标准化订单流后，脚本采用与挂单量方法相同的线性回归框架，将 5 分钟收益率回归到 $\text{NVOL}^{\text{Trade}}_{i,t}$ 上：
+\begin{equation}
+R_{i,t} = \alpha_i + \lambda^{\text{Trade}}_i\, \text{NVOL}^{\text{Trade}}_{i,t} + \varepsilon_{i,t}.
+\end{equation}
+该回归方程在实证上可视为 Aldridge(2012) 模型的一个直接实现，其中 $\lambda^{\text{Trade}}_i$ 则以变量 \breaktt{Aldridge\_Lambda\_OLS\_Trade} 的形式记录。由于本方法的订单流刻画来源于真实的执行成交，而非未必执行的挂单，因此在理论上更加接近 Kyle 模型中 ``订单流'' 的定义。
+
+\subsubsection{Aldridge\_Lambda\_OLS\_LR\_Classic：基于 Lee--Ready 规则的 OLS 回归版 $\lambda$}
+
+在部分市场或样本期间内，细粒度的逐笔成交数据可能并不完备。为在仅有 Level-2 快照数据的情形下仍能刻画交易方向，Lee 和 Ready(1991) 提出了一套经典的方向推断规则。我们在 5 分钟聚合层面实现了这一规则，并据此估计对应的 OLS 版 $\lambda$。
+
+具体而言，对每个快照时刻，我们首先利用买一价与卖一价的中点
+\begin{equation}
+\text{Mid}_{i,\tau} = \frac{\text{BidPrice1}_{i,\tau} + \text{AskPrice1}_{i,\tau}}{2}
+\end{equation}
+作为参考价格，并将该时刻的最新成交价与中点进行比较：当成交价高于中点时，将该时刻的成交量增量视为由买方主动发起；当成交价低于中点时，则归类为卖方主动成交；若成交价恰好等于中点，则进一步采用 Tick Test，即与前一成交价比较，若价格上行则判定为买方主动，否则判定为卖方主动。通过在整个交易日内不断累积这一分类结果，脚本在 5 分钟时间窗层面得到 Lee--Ready 意义下的主动买成交量 $S^{a,\text{LR}}_{i,t}$ 与主动卖成交量 $S^{b,\text{LR}}_{i,t}$，并据此定义
+\begin{equation}
+\text{NVOL}^{\text{LR-Classic}}_{i,t} = \frac{S^{a,\text{LR}}_{i,t} - S^{b,\text{LR}}_{i,t}}{V_{i,t}},
+\end{equation}
+其中 $V_{i,t}$ 为该时间窗内由成交量增量计算得到的总成交量。该标准化指标依旧处于 $[-1,1]$ 区间，并在概念上与前两种订单流度量保持一致。
+
+在构造完 $\text{NVOL}^{\text{LR-Classic}}_{i,t}$ 之后，脚本采用与前述两种 OLS 方法相同的回归规格：
+\begin{equation}
+R_{i,t} = \alpha_i + \lambda^{\text{LR-Classic}}_i\, \text{NVOL}^{\text{LR-Classic}}_{i,t} + \varepsilon_{i,t},
+\end{equation}
+并通过对每只股票分别实施 OLS 估计，得到相应的回归系数 $\widehat{\lambda}^{\text{LR-Classic}}_i$，记录为变量 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic}。与基于逐笔成交数据的 \breaktt{Aldridge\_Lambda\_OLS\_Trade} 相比，本方法的订单流方向完全由报价和成交价推断而来，因此其优点在于对数据要求较低，而潜在缺点在于方向识别存在一定误差。
+
+\subsection{四种 $\lambda$ 指标的描述性统计}
+
+在完成单期 Kyle 型以及三种修正型 $\lambda$ 指标的构造之后，有必要首先从整体分布和相互关系两个角度，对这些指标在样本期内的数值特征进行概览式描述。表~\ref{tab:lambda-desc} 汇总了四类代表性 $\lambda$ 指标在原始样本上的主要分布特征。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Kyle 型及修正 $\lambda$ 指标的整体分布特征（原始样本）}
+  \label{tab:lambda-desc}
+  \resizebox{\textwidth}{!}{
+  \begin{tabular}{lrrrrrrr}
+    \toprule
+    指标 & 样本数 & 均值 & 方差 & 偏度 & 峰度 & 最小值 & 最大值 \\
+    \midrule
+    Kyle1985\_Lambda\_V1              & 79793 & 0.012166 & 0.000120 & 6.896990 & 200.997413 & 0.000004 & 0.628625 \\
+    Aldridge\_Lambda\_OLS\_LR         & 79709 & 0.001349 & 0.000005 & 1.227228 & 49.864556 & -0.080324 & 0.052109 \\
+    Aldridge\_Lambda\_OLS\_Trade      & 79815 & 0.005220 & 0.000021 & 3.523672 & 31.609842 & -0.023134 & 0.150161 \\
+    Aldridge\_Lambda\_OLS\_LR\_Classic& 79715 & 0.000412 & 0.000003 & -1.297987 & 34.291839 & -0.035067 & 0.045762 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+表~\ref{tab:lambda-desc} 表明，理论型 Kyle's $\lambda$（\breaktt{Kyle1985\_Lambda\_V1}）均值为 0.0122，方差 0.00012，偏度（6.90）和峰度（201.00）极高，最大值达 0.6286。这一分布整体右偏且厚尾显著，少数极端值主导了分布特征，与 A 股市场部分股票流动性在特定时点骤减的现实相吻合。
+
+Aldridge(2012) 框架下的三种 OLS 回归版 $\lambda$ 表现出明显差异：基于挂单量的 \breaktt{Aldridge\_Lambda\_OLS\_LR} 均值为 0.0013，仅轻微右偏（1.23），峰度（49.86）远低于理论型；基于真实逐笔成交的 \breaktt{Aldridge\_Lambda\_OLS\_Trade} 均值为 0.0052，偏度（3.52）和峰度（31.61）虽高于挂单量版本，但分布更集中，极端值较少，价格冲击刻画更稳定；基于 Lee--Ready 规则的 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 均值仅 0.0004，呈左偏特征（-1.30），可能因方向识别误差导致系数被显著压缩。
+
+为考察不同 $\lambda$ 指标在横截面排序上的一致性，表~\ref{tab:lambda-corr} 报告了其相关系数矩阵。
+
+\begin{table}[htbp]
+  \centering
+  \caption{不同 $\lambda$ 指标之间的相关系数矩阵}
+  \label{tab:lambda-corr}
+  \resizebox{\textwidth}{!}{
+  \begin{tabular}{lrrrr}
+    \toprule
+    & Kyle1985 & OLS\_LR & OLS\_Trade & OLS\_LR\_Classic \\
+    \midrule
+    Kyle1985         & 1.000000 & 0.286660 & 0.849064 & -0.189105 \\
+    OLS\_LR    & 0.286660 & 1.000000 & 0.381247 & 0.078119 \\
+    OLS\_Trade & 0.849064 & 0.381247 & 1.000000 & -0.084545 \\
+    OLS\_LR\_Classic & -0.189105 & 0.078119 & -0.084545 & 1.000000 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+表~\ref{tab:lambda-corr} 表明，理论型 Kyle’s $\lambda$ 与基于逐笔成交的 Aldridge\_Lambda\_OLS\_Trade 高度相关（相关系数约 0.85），显著高于其与基于挂单量的 Aldridge\_Lambda\_OLS\_LR（约 0.29）。这一结果暗示，当订单流定义更贴近 Kyle(1985) 模型的“净订单流”概念（即基于真实成交）时，回归版 $\lambda$ 与理论方差比率定义下的 $\lambda$ 在横截面排序上更为一致，对信息交易驱动的价格冲击刻画也更趋同。
+
+三种 OLS 版 $\lambda$ 之间的相关性呈现明显层次结构：挂单量与逐笔成交版本的相关系数约 0.38，表明两者信息含量存在重叠但并非简单线性关系，这可能反映了“报价流动性”与“成交流动性”在不同市场环境下的差异化作用机制。值得注意的是，其他指标与 Lee--Ready 规则版本的相关性均较低，且理论型 $\lambda$ 与后者呈负相关（约 -0.19），说明仅通过报价和成交价格推断方向的方法，可能因方向识别误差导致价格冲击系数被显著压缩，甚至在横截面排序上与理论指标存在反向关系。
+
+静态分布与横截面关联分析揭示了不同 $\lambda$ 指标的核心差异：理论型 Kyle’s $\lambda$ 与真实成交回归版 $\lambda$ 在量级和排序上高度一致，而挂单量或 Lee--Ready 规则版本则表现出更强的压缩效应和更弱的一致性。这一发现为后续筛选最合适的 $\lambda$ 指标提供了参考。
+\subsubsection{分布形态的正态性检验}
+
+为进一步考察各 $\lambda$ 指标的分布特征，我们从时间序列和横截面两个维度对其进行了 Shapiro-Wilk、Kolmogorov-Smirnov 和 D'Agostino-Pearson 正态性检验。从时间序列角度，我们对每只股票样本期内的 $\lambda$ 时间序列（约267个交易日）进行检验；从横截面角度，我们对每个交易日所有股票的 $\lambda$ 横截面（约297只股票）进行检验。
+
+\textbf{时间序列正态性检验结果}显示，所有 $\lambda$ 指标在股票时间序列维度均呈现显著非正态分布。以 Shapiro-Wilk 检验（显著性水平 $p>0.05$）为准，样本中300只股票的 $\lambda$ 时间序列正态分布比例为0\%，说明在个股层面，$\lambda$ 的时序变化高度不规则。对数正态分布检验表明，\breaktt{Aldridge\_Lambda\_OLS\_Trade}、\breaktt{Aldridge\_Lambda\_Advanced} 和 \breaktt{Aldridge\_Lambda\_SquareRoot} 分别有10\%、20\%和10\%的股票通过对数正态检验，表明这三类指标经对数变换后在部分个股上呈现相对规则的分布形态。
+
+偏度和峰度统计进一步揭示了分布的极端特征。理论型 \breaktt{Kyle1985\_Lambda\_V1} 的平均偏度高达4.0，峰度达到22.9，典型厚尾右偏分布；\breaktt{Aldridge\_Lambda\_OLS\_LR} 和 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 偏度均值分别为1.7和1.3，峰度超过8.0，反映出挂单流动性的跳跃式波动特征；\breaktt{Aldridge\_Lambda\_OLS\_Trade} 偏度达到3.4，峰度15.1，表明真实成交数据虽较为平滑，但在极端事件冲击下仍存在显著的尾部风险。
+
+\textbf{横截面正态性检验结果}同样支持了非正态假设。在267个交易日中，各 $\lambda$ 指标在横截面上正态分布比例均为0\%。对数正态检验显示，\breaktt{Kyle1985\_Lambda\_V1} 有25\%的交易日通过对数正态检验，\breaktt{Aldridge\_Lambda\_OLS\_Trade} 为20\%，而基于挂单量的指标几乎全部拒绝对数正态假设。这提示在横截面定价研究中，需要对 $\lambda$ 因子进行适当的变换（如对数变换、分位数标准化等），或采用非参数方法以避免正态性假设的约束。
+
+图~\ref{fig:lambda-qq}展示了典型交易日（2024年4月14日）四类 $\lambda$ 指标的 Q-Q 图，直观呈现了其偏离正态的程度。可以看出，除 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 尾部相对较轻外，其他三类指标在右尾部分均显著偏离理论分位线，验证了厚尾特征。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\textwidth]{image/lambda Q-Q图：非正态.png}
+  \caption{四类 $\lambda$ 指标的横截面 Q-Q 图（2024年4月14日）}
+  \label{fig:lambda-qq}
+\end{figure}
+
+\subsubsection{时序稳定性分析}
+
+我们采用变异系数（Coefficient of Variation, CV = $\sigma/\mu$）作为衡量个股 $\lambda$ 时序稳定性的核心指标，并辅以百分比变化标准差和极差占比等统计量进行综合评价。变异系数越低，说明该指标在时间维度上越稳定，对短期噪声交易的抗干扰能力越强。
+
+表~\ref{tab:lambda-stability}汇总了各 $\lambda$ 指标在300只样本股票上的稳定性统计量中位数。
+
+\begin{table}[htbp]
+  \centering
+  \caption{$\lambda$ 指标的时序稳定性统计（中位数与分类占比）}
+  \label{tab:lambda-stability}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    指标 & 中位CV & 平均CV & 稳定(<0.5) & 中等(0.5-1) & 波动(≥1) & 极端波动(≥2) \\
+    \midrule
+    Kyle1985\_Lambda\_V1              & 0.674 & 0.706 &  8.0\% & 87.3\% &  5.3\% & 0.3\% \\
+    Aldridge\_Lambda\_OLS\_LR         & 1.224 & 2.447 &  0.0\% & 24.7\% & 75.3\% & 30.7\% \\
+    Aldridge\_Lambda\_OLS\_Trade      & 0.675 & 0.696 &  4.7\% & 91.6\% &  3.7\% & 0.0\% \\
+    Aldridge\_Lambda\_OLS\_LR\_Classic& 2.743 & 6.604 &  0.0\% &  0.0\% &100.0\% & 78.0\% \\
+    Aldridge\_Lambda\_SquareRoot      & 0.624 & 0.659 & 11.0\% & 86.0\% &  3.0\% & 0.3\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+结果表明，不同 $\lambda$ 指标的时序稳定性存在巨大差异。理论型 \breaktt{Kyle1985\_Lambda\_V1} 和基于真实成交的 \breaktt{Aldridge\_Lambda\_OLS\_Trade} 中位CV分别为0.674和0.675，超过87\%的股票CV落在0.5-1区间，表现出中等程度的时序波动性。平方根版本 \breaktt{Aldridge\_Lambda\_SquareRoot} 稳定性最优，中位CV仅0.624，11\%的股票CV低于0.5，这可能得益于平方根变换对极端值的平滑作用。
+
+相反，基于挂单量的 \breaktt{Aldridge\_Lambda\_OLS\_LR} 和 Lee--Ready 规则版 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 稳定性极差。前者中位CV达1.224，平均CV为2.447（去除5\%极端值后仍高达1.512），超过75\%的股票CV超过1，30.7\%的股票CV超过2；后者中位CV高达2.743，平均CV达6.604，全部股票CV均超过1，其中78\%的股票CV超过2，表现出极端不稳定特征。这种剧烈波动可能源于买卖盘挂单的频繁撤单与重新挂单行为，以及 Lee--Ready 规则在成交价等于中点时的方向判断不确定性。
+
+从经济学意义上看，稳定性较好的 $\lambda$ 指标更适合用于中长期因子策略和风险管理，因为其信号更新频率适中，对噪声交易的过度反应较小；而稳定性差的指标虽然在短期捕捉流动性微观变化时可能更为灵敏，但在因子构建中容易引入过多噪声，降低策略的夏普比率。
+
+\subsubsection{市场系统性风险：横截面相关性与共同波动}
+
+为考察个股 $\lambda$ 之间的协同运动特征，我们对样本期内所有股票对的 $\lambda$ 时间序列相关系数进行了统计，并计算了个股 $\lambda$ 与市场整体 $\lambda$（定义为横截面中位数）的相关性。
+
+表~\ref{tab:lambda-corr-market}展示了各 $\lambda$ 指标的市场协同性统计。
+
+\begin{table}[htbp]
+  \centering
+  \caption{$\lambda$ 指标的市场协同性统计}
+  \label{tab:lambda-corr-market}
+  \resizebox{\textwidth}{!}{
+  \begin{tabular}{lrrrrr}
+    \toprule
+    指标 & 平均相关 & 正相关\% & 强相关(>0.5)\% & 个股-市场相关 & 与市场正相关股票\% \\
+    \midrule
+    Kyle1985\_Lambda\_V1              & 0.184 & 91.1 & 3.0 & 0.426 & 98.7 \\
+    Aldridge\_Lambda\_OLS\_LR         & 0.000 & 50.0 & 0.3 & 0.016 & 58.0 \\
+    Aldridge\_Lambda\_OLS\_Trade      & 0.082 & 75.3 & 0.5 & 0.283 & 95.0 \\
+    Aldridge\_Lambda\_OLS\_LR\_Classic& 0.000 & 50.4 & 0.2 & 0.002 & 49.7 \\
+    Aldridge\_Lambda\_SquareRoot      & 0.088 & 77.8 & 0.5 & 0.293 & 97.0 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+理论型 \breaktt{Kyle1985\_Lambda\_V1} 展现出最强的市场协同性：股票对之间的平均相关系数为0.184，91.1\%的股票对呈正相关关系，个股与市场整体 $\lambda$ 的平均相关系数高达0.426，98.7\%的股票与市场走势保持一致。这表明，在 Kyle 模型框架下，流动性冲击具有显著的系统性成分，当市场整体信息不对称程度上升时（如 "9·24行情" 或关税冲击期间），几乎所有个股的价格敏感性同步增强。
+
+基于真实成交的 \breaktt{Aldridge\_Lambda\_OLS\_Trade} 和平方根版本同样表现出中等程度的市场协同性，平均相关系数分别为0.082和0.088，75\%-78\%的股票对正相关，个股与市场的平均相关系数约0.28-0.29，95\%-97\%的股票与市场同向波动。这种中等强度的协同性提示，虽然真实成交数据包含更多个股特质信息，但在系统性风险事件冲击下，整体市场的流动性供需格局仍主导着个股 $\lambda$ 的变动方向。
+
+图~\ref{fig:lambda-heatmap}展示了前20只股票 $\lambda$ 时间序列的相关性热力图，直观呈现了不同指标的横截面协同结构。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\textwidth]{image/前20支股票lambda相关性热力图.png}
+  \caption{前20只股票不同 $\lambda$ 指标的相关性热力图}
+  \label{fig:lambda-heatmap}
+\end{figure}
+
+相反，基于挂单量的 \breaktt{Aldridge\_Lambda\_OLS\_LR} 和 Lee--Ready 规则版 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 几乎不存在市场协同性。两者股票对平均相关系数接近0，正负相关比例约各占一半，个股与市场相关系数分别仅为0.016和0.002，与市场正相关的股票占比也仅约50\%-58\%，接近随机水平。这一结果暗示，挂单量和方向推断指标更多反映个股微观层面的订单簿动态，对宏观系统性风险因子不敏感，其波动主要由特质性流动性供给变化驱动。
+
+从资产定价的角度，具有强市场协同性的 $\lambda$ 指标更适合用于构建流动性风险溢价因子，因为其系统性成分可以被投资者定价；而协同性弱的指标则更适合用于选股策略的特质信号提取，因为其信号噪声比在横截面维度相对独立，不易受到市场整体流动性冲击的干扰。
+\subsection{$\lambda$指标的时序动态特征}
+
+时序视角下的 $\lambda$ 指标演化可更直观地反映市场流动性冲击的动态变化。图\ref{fig:lambda-ts} 展示了四类 $\lambda$ 指标在样本期内的日度横截面均值时间序列，清晰呈现出市场在不同宏观事件冲击下的流动性特征变化。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{image/日度 λ 均值时间序列图.png}
+  \caption{Kyle 型及修正 $\lambda$ 指标的日度横截面均值时间序列（2024.09-2025.11）}
+  \label{fig:lambda-ts}
+\end{figure}
+
+从整体走势看，四类 $\lambda$ 指标呈现出明显的协同波动特征，尤其是在重大市场事件冲击期间表现出一致的峰值。最显著的两个峰值分别出现在 2024 年 9 月底的 "9·24行情" 和 2025 年 4 月的特朗普关税政策实施期间。
+
+"9·24行情"期间（2024 年 9 月 24 日前后），市场因政策利好驱动出现资金大量涌入，理论型 \breaktt{Kyle1985\_Lambda\_V1} 出现样本期内最高峰值（约 $0.05$），而基于真实成交的 \breaktt{Aldridge\_Lambda\_OLS\_Trade} 也同步飙升至次高峰值。这一现象表明，在市场情绪极度高涨、资金快速涌入的极端行情中，信息不对称程度急剧上升，价格对订单流的敏感性显著增强。
+
+2025 年 4 月，特朗普政府宣布对中国输美商品加征 34\% 关税，引发市场恐慌性抛售。受此影响，四类 $\lambda$ 指标再次同步上涨，理论型 \breaktt{Kyle1985\_Lambda\_V1} 升至样本期内第二高峰（约 $0.035$），反映了市场在负面冲击下的流动性紧缩和信息敏感度提升。与 "9·24行情" 不同，本次峰值持续时间更长，体现了关税政策影响的持续性。
+
+从敏感性差异看，理论型 Kyle's $\lambda$ 对市场冲击的反应最为敏感，波动幅度远大于其他指标，说明基于方差比率的理论定义更能捕捉极端市场环境下的流动性突变。基于真实成交的 \breaktt{Aldridge\_Lambda\_OLS\_Trade} 敏感性次之，其峰值虽低于理论型，但波动相对平稳，经济含义更为直观。基于挂单量的 \breaktt{Aldridge\_Lambda\_OLS\_LR} 和 Lee--Ready 规则版的敏感性则显著较低，峰值仅为理论型的十分之一左右，说明被动报价和方向推断方法对极端市场事件的反应相对滞后，信息含量相对有限。
+
+\subsubsection{个股与横截面分布形态比较}
+
+为更细致地刻画 $\lambda$ 指标的分布特征，我们选取典型个股（浦发银行，600000）和典型交易日（2024年4月14日）的 $\lambda$ 横截面分布进行对比分析。图~\ref{fig:lambda-dist-600000}和图~\ref{fig:lambda-dist-cross}分别展示了个股时间序列和横截面的分布直方图。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{image/600000 lambda时序分布.png}
+  \caption{浦发银行（600000）各 $\lambda$ 指标的时间序列分布（2024.09-2025.11）}
+  \label{fig:lambda-dist-600000}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{image/250414 lambda横截面分布.png}
+  \caption{典型交易日（2024.04.14）各 $\lambda$ 指标的横截面分布}
+  \label{fig:lambda-dist-cross}
+\end{figure}
+
+从个股时间序列分布看，\breaktt{Kyle1985\_Lambda\_V1} 呈现显著右偏分布，集中在低值区域，但存在明显的长尾拖拽；\breaktt{Aldridge\_Lambda\_OLS\_Trade} 分布相对对称，峰值更为集中；而 \breaktt{Aldridge\_Lambda\_OLS\_LR} 和 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 分布极度离散，存在大量极端值点，直观印证了前文的稳定性分析结论。
+
+从横截面分布看，四类指标均呈现右偏特征，但程度有所差异。理论型 $\lambda$ 右尾最长，表明少数流动性极差的股票在横截面排序中占据极端位置；基于真实成交的指标分布更为均匀，适合用于横截面分组策略；挂单量指标分布最为离散，峰度较小，反映其在横截面维度的噪声较大。
+
+图~\ref{fig:lambda-market-all}展示了样本期内所有交易日、所有股票的 $\lambda$ 值分布（全市场分布），清晰呈现了各指标在大样本下的整体形态差异。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\textwidth]{image/全市场lambda分布.png}
+  \caption{全市场 $\lambda$ 指标分布（所有股票×所有交易日）}
+  \label{fig:lambda-market-all}
+\end{figure}
+
+全市场分布进一步证实了理论型 $\lambda$ 的厚尾特征最为显著，基于真实成交的指标次之，而挂单量指标虽然均值较小但方差极大。这些分布特征为后续因子标准化方法的选择提供了重要依据：对于厚尾分布的指标，应优先采用稳健标准化（如中位数绝对偏差MAD）或分位数变换；对于高方差指标，需在因子构建时进行异常值截尾处理。
+
+\subsection{Kyle理论$\lambda$的对数正态特征}
+
+流动性冲击系数 $\lambda$ 的分布特征是理解市场微观结构的重要视角。从统计分布看，Kyle(1985) 理论框架下的 $\lambda$ 指标呈现出显著的对数正态分布特征，这一特性可从经验事实与理论推导两个维度得到验证。
+
+\subsubsection{经验事实：$\lambda$指标的对数正态分布表现}
+
+图\ref{fig:lambda-log-normal} 展示了四类 $\lambda$ 指标在全市场样本上的分布特征，清晰呈现出对数正态分布的典型形态：右偏厚尾、大部分数值集中在较低区间、少数极端值形成长右尾。这一分布形态与金融市场中波动率、交易量等乘性变量的经典分布特征高度一致。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{image/全市场lambda分布.png}
+  \caption{Kyle 型及修正 $\lambda$ 指标的全市场分布特征（对数尺度）}
+  \label{fig:lambda-log-normal}
+\end{figure}
+
+从表\ref{tab:lambda-desc} 的描述性统计也可印证这一经验观察：四类 $\lambda$ 除Lee--Ready 规则版外，指标均呈现出极高的正偏度和远高于正态分布的峰度，其中理论型 Kyle1985\_Lambda\_V1 的偏度近 6.90、峰度超 200，是典型的右偏厚尾分布。
+
+\subsubsection{理论推导：乘性级联与正态变量组合}
+
+Kyle(1985) 模型中，$\lambda$ 定义为信息波动率与噪声交易方差的比率平方根：
+\begin{equation}
+\lambda = \sqrt{\frac{\Sigma_0}{\sigma_u^2}},
+\end{equation}
+其中 $\Sigma_0$ 为私人信息初始方差，$\sigma_u^2$ 为噪声交易瞬时方差。从理论上可证明，若 $\Sigma_0$ 和 $\sigma_u^2$ 均服从对数正态分布，则其比率的平方根 $\lambda$ 必然也服从对数正态分布。
+
+首先，信息波动率 $\Sigma_0$ 的对数正态性源于信息传播的乘性级联特征。金融市场中的信息通过宏观、行业、公司等多层次传播，每层信息都表现为对基础波动率的乘性冲击（如 $\Sigma_0 \approx \sigma_{\text{base}}^2 \cdot M_1 \cdot M_2 \cdots M_n$，其中 $M_i$ 为正随机乘数）。根据乘性中心极限定理，大量独立正随机变量的乘积收敛于对数正态分布（Frisch, 1938），因此 $\Sigma_0 \sim \text{Log-Normal}(\mu_v, \omega_v^2)$。
+
+其次，噪声交易方差 $\sigma_u^2$ 的对数正态性则与交易量的乘性构成有关。噪声交易规模由投资者数量、平均财富、换手率等因素决定，这些因素的乘积关系同样导致交易量（及噪声交易方差）呈现对数正态分布（Ajaz and Fluke, 2004），即 $\sigma_u^2 \sim \text{Log-Normal}(\mu_u, \omega_u^2)$。
+
+对 $\lambda$ 取自然对数可得：
+\begin{equation}
+\ln\lambda = \frac{1}{2}(\ln\Sigma_0 - \ln\sigma_u^2).
+\end{equation}
+由于 $\ln\Sigma_0 \sim N(\mu_v, \omega_v^2)$ 且 $\ln\sigma_u^2 \sim N(\mu_u, \omega_u^2)$，而正态变量的线性组合仍为正态变量，因此 $\ln\lambda$ 服从正态分布，从而 $\lambda$ 服从对数正态分布：
+\begin{equation}
+\lambda \sim \text{Log-Normal}\left(\frac{\mu_v - \mu_u}{2}, \frac{\omega_v^2 + \omega_u^2 - 2\rho\omega_v\omega_u}{4}\right),
+\end{equation}
+其中 $\rho$ 为 $\ln\Sigma_0$ 与 $\ln\sigma_u^2$ 之间的相关系数。
+
+
+\section{特征分析}
+本节从横截面与时间序列两个维度，系统分析四类 $\lambda$ 指标与日均换手率、市值规模和Amihud非流动性指标之间的相关性特征，并对内在关联机制进行深入探讨。
+
+\subsection{数据来源与变量处理}
+本节所用沪深300成分股的日均换手率与总市值数据来源于米筐（RiceQuant）平台，通过调用API接口获取2024年9月20日至2025年10月30日期间相应数据。总市值计算口径为“总股本 × A股未复权收盘价”。
+
+初步分析表明，日均换手率、总市值与Amihud非流动性的原始分布均呈现显著右偏（见图\ref{fig:key_variables_distribution}）。为缓解极端值对后续相关性分析的影响，改善分布形态以符合常用统计方法假设，本研究对上述变量进行以10为底的对数变换。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{特征分析/key_variables_distribution.png}
+\caption{日均换手率、总市值与Amihud非流动性的原始分布}
+\label{fig:key_variables_distribution}
+\end{figure}
+
+变换后，各变量分布趋于对称，均值与中位数的偏离程度明显降低（见图\ref{fig:key_variables_log_distribution}），更适于进行稳健的统计推断。因此，后续分析均基于对数变换后的变量进行。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{特征分析/key_variables_log_distribution.png}
+\caption{日均换手率、总市值与Amihud非流动性的对数变换后分布}
+\label{fig:key_variables_log_distribution}
+\end{figure}
+
+对数变换后各变量的描述性统计见表\ref{tab:key_variables_log_descriptive_stats}。数据显示，转换后的变量在集中趋势与离散程度上均表现合理，为进一步的相关性与机制分析奠定了基础。
+
+\begin{table}[H]
+    \centering
+    \caption{对数变换后变量的描述性统计}
+    \label{tab:key_variables_log_descriptive_stats}
+    \resizebox{0.85\textwidth}{!}{
+    \begin{tabular}{lrrrrr}
+        \toprule
+        变量 & 均值 & 中位数 & 标准差 & 最小值 & 最大值 \\ 
+        \midrule
+        $\log$(日均换手率) & -0.2082 & -0.2553 & 0.9678 & -3.6652 & 4.2917 \\ 
+        $\log$(市值规模) & 25.4447 & 25.2406 & 0.8827 & 23.9368 & 28.6986 \\  
+        $\log$(Amihud非流动性) & -19.6477 & -19.7087 & 1.2072 & -23.7331 & -14.4727 \\  
+    \bottomrule
+    \end{tabular}}
+\end{table}
+
+
+\subsection{Kyle1985\_Lambda\_V3相关性分析}
+
+\subsubsection{横截面相关性与回归分析}
+
+为检验基于Kyle (1985)原始理论框架估算的$\lambda$值（Kyle1985\_Lambda\_V3）在横截面上的有效性，本文每日计算其与三类核心指标的相关性，并进行横截面回归分析：对数化换手率（$\text{Log\_Turnover}$，衡量交易活跃度）、对数化市值（$\text{Log\_Market\_Cap}$，衡量公司规模）、对数化Amihud非流动性指标（$\text{Log\_Aminud}$，衡量价格冲击成本）。
+
+
+图\ref{fig:cross_sectional_analysis_Kyle1985_Lambda_V3_log_variables}展示了日度相关性系数与回归系数的时间序列演变及显著性分布,表\ref{tab:cross_sectional_analysis_Kyle1985_Lambda_V3_summary}报告了相关性系数与回归系数的关键统计特征。
+
+\begin{figure}[H]  
+    \centering 
+    \includegraphics[width=0.9\textwidth]{特征分析/cross_sectional_analysis_Kyle1985_Lambda_V3_log_variables.png}  
+    \caption{Kyle1985\_Lambda\_V3的横截面相关性与回归系数时间序列} 
+    \label{fig:cross_sectional_analysis_Kyle1985_Lambda_V3_log_variables}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Kyle1985\_Lambda\_V3横截面分析核心统计结果}
+    \label{tab:cross_sectional_analysis_Kyle1985_Lambda_V3_summary}
+    \small
+    \begin{tabular}{lcccccc}
+    \toprule
+    \multirow{2}{*}{指标} & \multicolumn{3}{c}{相关性系数} & \multicolumn{3}{c}{回归系数（单变量OLS）} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-7}
+    & 均值 & 中位数 & 正负占比（正/负） & 均值 & 显著性比例 & 平均$R^2$ \\
+    \midrule
+    $\text{Log\_Turnover}$ & 0.6108 & 0.6214 & 100.0\%/0.0\% & 0.0054 & 100.0\% & 0.3783 \\
+    $\text{Log\_Market\_Cap}$ & -0.0310 & -0.0455 & 30.8\%/69.2\% & -0.0002 & 16.2\% & 0.0066 \\
+    $\text{Log\_Aminud}$ & 0.1793 & 0.1828 & 99.2\%/0.8\% & 0.0013 & 79.7\% & 0.0385 \\
+    \bottomrule
+    \end{tabular}
+    \caption*{注：显著性比例基于$p<0.05$的统计检验；正负占比统计有效样本日中相关系数/回归系数为正/负的比例。}
+\end{table}
+
+结合表\ref{tab:cross_sectional_analysis_Kyle1985_Lambda_V3_summary}与图\ref{fig:cross_sectional_analysis_Kyle1985_Lambda_V3_log_variables}，核心发现如下：
+
+\begin{itemize}
+    \item \textbf{Kyle1985\_Lambda\_V3与$\text{Log\_Turnover}$：强显著正相关，验证信息不对称属性。}  
+    两者日度相关系数均值达0.6108，且全部样本日均呈正值；横截面回归系数均值为0.0054，100\%通过5\%水平显著性检验（平均$R^2=0.3783$）。该结果符合理论预期：高换手率往往伴随更活跃的信息驱动交易，信息不对称程度上升导致做市商要求更高的风险补偿，最终表现为Kyle1985\_Lambda\_V3值升高（流动性下降）。
+
+    \item \textbf{Kyle1985\_Lambda\_V3与$\text{Log\_Market\_Cap}$：弱负相关且显著性不足。}  
+    相关系数均值为-0.0310，69.2\%的样本日呈负向关系，但回归系数仅16.2\%显著（平均$R^2=0.0066$）。这表明大市值公司因信息披露更充分、噪声交易占比更高，可能略微降低信息不对称程度，但该效应在横截面上缺乏稳健性，与部分研究中“市值规模对流动性的边际影响有限”的结论一致。
+
+    \item \textbf{Kyle1985\_Lambda\_V3与$\text{Log\_Aminud}$：中等程度正相关，反映流动性测度互补性。}  
+    相关系数均值为0.1793，99.2\%的样本日呈正值；回归系数79.7\%显著（平均$R^2=0.0385$）。作为流动性的反向指标，Kyle1985\_Lambda\_V3（信息不对称成本）与Amihud指标（价格冲击成本）的正向关联符合经济直觉，但相关系数未接近1，说明二者捕捉流动性风险的不同维度——前者侧重信息摩擦，后者侧重交易规模对价格的直接影响。
+\end{itemize}
+
+
+基于Kyle (1985)原始理论估算的Kyle1985\_Lambda\_V3值，在横截面上展现出清晰的有效性：与反映信息交易活跃度的换手率呈强显著正相关，与主流非流动性指标Amihud呈中等显著正相关，而与公司市值的关联较弱。该模式验证了Kyle1985\_Lambda\_V3作为信息不对称与隐性交易成本测度的横截面区分能力，为后续研究中使用该指标奠定了实证基础。
+
+\subsubsection{时间序列相关性与回归分析}
+为进一步验证Kyle (1985)原始理论框架下$\lambda$值（Kyle1985\_Lambda\_V3）的时间序列特征，本文按个股分组，测算每只股票Kyle1985\_Lambda\_V3与三类对数化核心指标的时间序列相关系数，并开展单变量OLS回归分析：对数化换手率（$\text{Log\_Turnover}$，交易活跃度）、对数化市值（$\text{Log\_Market\_Cap}$，公司规模）、对数化Amihud非流动性指标（$\text{Log\_Aminud}$，价格冲击成本）。
+
+\begin{figure}[H]  
+    \centering 
+    \includegraphics[width=0.9\textwidth]{特征分析/Kyle1985_Lambda_V3_time_series_analysis_log.png}  
+    \caption{Kyle1985\_Lambda\_V3的时间序列相关性与回归系数分布} 
+    \label{fig:Kyle1985_Lambda_V3_time_series_analysis}
+\end{figure}
+
+
+\begin{table}[H]
+    \centering
+    \caption{Kyle1985\_Lambda\_V3时间序列分析核心统计结果}
+    \label{tab:Kyle1985_Lambda_V3_time_series_analysis_summary}
+    \small
+    \resizebox{\linewidth}{!}{
+    \begin{tabular}{lcccccccc}
+    \toprule
+    \multirow{2}{*}{指标} & \multicolumn{3}{c}{相关性系数} & \multicolumn{4}{c}{回归系数（单变量OLS）} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-8}
+    & 均值 & 中位数 & 正占比 & 均值 & 中位数 & 正占比 & 显著比例 & 平均$R^2$ \\
+    \midrule
+    $\text{Log\_Turnover}$ & 0.6718 & 0.6903 & 100.0\% & 0.0105 & 0.0097 & 100.0\% & 100.0\% & 0.4616 \\
+    $\text{Log\_Market\_Cap}$ & 0.3382 & 0.3853 & 90.1\% & 0.0298 & 0.0294 & 90.1\% & 86.7\% & 0.1619 \\
+    $\text{Log\_Aminud}$ & -0.0364 & -0.0281 & 45.6\% & -0.0008 & -0.0005 & 45.6\% & 61.2\% & 0.0432 \\
+    \bottomrule
+    \multicolumn{9}{l}{\footnotesize 注：1. 显著性比例基于$p<0.05$的统计检验；2. 正占比统计个股层面系数为正的比例} \\
+    \end{tabular}
+    }
+\end{table}
+
+结合表\ref{tab:Kyle1985_Lambda_V3_time_series_analysis_summary}与图\ref{fig:Kyle1985_Lambda_V3_time_series_analysis}的分布特征，核心发现如下：
+
+\begin{itemize}
+    \item \textbf{Kyle1985\_Lambda\_V3与$\text{Log\_Turnover}$：极致显著的正向时间序列关联。}  
+    个股层面二者相关系数均值达0.6718（中位数0.6903），100\%的股票呈正相关；回归系数均值为0.0105，全部通过5\%水平显著性检验（平均$R^2=0.4616$）。该结果印证Kyle (1985)理论：个股交易活跃度提升时，信息驱动交易占比上升，私人信息方差$\Sigma_0$扩大，最终推高Kyle1985\_Lambda\_V3值（流动性下降），且该规律在时间维度上具有极强的稳定性。
+
+    \item \textbf{Kyle1985\_Lambda\_V3与$\text{Log\_Market\_Cap}$：中等强度正向关联且显著性较高。}  
+    相关系数均值为0.3382（中位数0.3853），90.1\%的股票呈正相关；回归系数均值0.0298，86.7\%的股票显著（平均$R^2=0.1619$）。与横截面结果不同，时间维度上个股市值增长伴随Kyle1985\_Lambda\_V3上升，原因在于：个股市值扩张往往伴随信息复杂度提升，私人信息挖掘空间增大，信息不对称程度上升，最终推高Kyle1985\_Lambda\_V3值，体现了公司规模变化对信息环境的动态影响。
+
+    \item \textbf{Kyle1985\_Lambda\_V3与$\text{Log\_Aminud}$：微弱负向关联且显著性一般}  
+    相关系数均值为-0.0364（中位数-0.0281），仅45.6\%的股票呈正相关；回归系数均值-0.0008，61.2\%的股票显著（平均$R^2=0.0432$）。该负向关系与理论直觉相反，核心原因是Kyle1985\_Lambda\_V3与Amihud指标的时间序列驱动逻辑不同：Kyle1985\_Lambda\_V3反映信息不对称的隐性成本（依赖噪声交易$\sigma_u^2$），而Amihud指标反映交易规模对价格的直接冲击，二者在时间维度上受不同因素驱动（如噪声交易波动、市场情绪），导致关联弱化甚至反向。
+\end{itemize}
+
+综上，时间序列维度下Kyle1985\_Lambda\_V3值与换手率的正向关联仍具极致显著性，验证了Kyle1985\_Lambda\_V3作为信息不对称测度的核心特征；与市值的正向关联体现了公司规模变化的动态信息效应；而与Amihud指标的弱负向关联，则反映了二者对流动性的测度维度差异。整体而言，Kyle1985\_Lambda\_V3值在时间序列上仍能有效捕捉信息不对称的核心特征，但受指标测度逻辑影响，与传统非流动性指标的关联弱于横截面维度。
+
+\subsection{Aldridge\_Lambda\_OLS\_LR相关性分析}
+\subsubsection{横截面相关性与回归分析}
+
+为检验基于Aldridge (2012) OLS实证框架估算的$\lambda$值（Aldridge\_Lambda\_OLS\_LR）在横截面上的有效性，本文每日计算其与三类核心指标的相关性，并进行横截面回归分析：对数化换手率（$\text{Log\_Turnover}$，衡量交易活跃度）、对数化市值（$\text{Log\_Market\_Cap}$，衡量公司规模）、对数化Amihud非流动性指标（$\text{Log\_Aminud}$，衡量价格冲击成本）。
+
+\begin{figure}[H]  
+    \centering 
+    \includegraphics[width=0.9\textwidth]{特征分析/cross_sectional_analysis_Aldridge_Lambda_OLS_LR_log_variables.png}  
+    \caption{Aldridge\_Lambda\_OLS\_LR的横截面相关性与回归系数时间序列} 
+    \label{fig:cross_sectional_analysis_Aldridge_Lambda_OLS_LR_log_variables}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Aldridge\_Lambda\_OLS\_LR横截面分析核心统计结果}
+    \label{tab:cross_sectional_analysis_Aldridge_Lambda_OLS_LR_summary}
+    \small
+    \resizebox{\linewidth}{!}{
+    \begin{tabular}{lcccccc}
+    \toprule
+    \multirow{2}{*}{指标} & \multicolumn{3}{c}{相关性系数} & \multicolumn{3}{c}{回归系数（单变量OLS）} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-7}
+    & 均值 & 中位数 & 正负占比（正/负） & 均值 & 显著性比例 & 平均$R^2$ \\
+    \midrule
+    $\text{Log\_Turnover}$ & 0.2555 & 0.2665 & 97.0\%/3.0\% & 0.0005 & 88.3\% & 0.0788 \\
+    $\text{Log\_Market\_Cap}$ & -0.0022 & -0.0134 & 44.0\%/56.0\% & 0.0000 & 7.9\% & 0.0046 \\
+    $\text{Log\_Aminud}$ & -0.2315 & -0.2360 & 0.0\%/100.0\% & -0.0004 & 93.2\% & 0.0593 \\
+    \bottomrule
+    \multicolumn{7}{l}{\footnotesize 注：1. 显著性比例基于$p<0.05$的统计检验；2. 正负占比统计有效样本日中相关系数/回归系数为正/负的比例。} \\
+    \end{tabular}
+    }
+\end{table}
+
+结合表\ref{tab:cross_sectional_analysis_Aldridge_Lambda_OLS_LR_summary}与图\ref{fig:cross_sectional_analysis_Aldridge_Lambda_OLS_LR_log_variables}，核心发现如下：
+
+\begin{itemize}
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR与$\text{Log\_Turnover}$：中等强度正相关且显著性较高。}  
+    两者日度相关系数均值为0.2555（中位数0.2665），97.0\%的样本日呈正值；横截面回归系数均值为0.0005，88.3\%通过5\%水平显著性检验（平均$R^2=0.0788$）。该结果符合Aldridge (2012)模型逻辑：Aldridge\_Lambda\_OLS\_LR衡量标准化净订单流对收益率的边际影响，高换手率意味着市场交易活跃度提升，订单流不平衡的概率增加，进而放大订单流对价格的驱动效应，导致$\lambda$值上升。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR与$\text{Log\_Market\_Cap}$：近乎无相关且显著性极低。}  
+    相关系数均值仅为-0.0022（中位数-0.0134），正、负相关样本日占比分别为44.0\%与56.0\%；回归系数均值接近0，仅7.9\%的样本日具备统计显著性（平均$R^2=0.0046$）。这表明公司规模对Aldridge\_Lambda\_OLS\_LR的横截面差异解释力极弱：大市值公司虽信息环境更透明，但订单流结构（净订单流强度）受公司规模的影响有限，而Aldridge\_Lambda\_OLS\_LR核心捕捉订单流与收益率的联动关系，因此与市值几乎无关联。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR与$\text{Log\_Aminud}$：显著负相关且一致性极强。}  
+    相关系数均值为-0.2315（中位数-0.2360），100\%的样本日呈负向关系；回归系数均值为-0.0004，93.2\%的样本日统计显著（平均$R^2=0.0593$）。该负向关联与Aldridge (2012)模型的经济含义契合：Amihud指标衡量交易对价格的冲击成本（流动性反向指标），而Aldridge\_Lambda\_OLS\_LR反映订单流对价格的驱动效率——当市场非流动性（Amihud）上升时，交易执行难度增加，订单流的价格驱动效应被稀释，导致$\lambda$值下降，二者形成稳定的负向联动。
+\end{itemize}
+
+综上，Aldridge (2012) OLS实证框架下的$\lambda$值在横截面上具有明确的有效性：与交易活跃度（换手率）呈中等显著正相关，与非流动性（Amihud）呈显著负相关，且两类关联的一致性较强；而与公司市值几乎无关联，体现了该指标核心捕捉“订单流-收益率”联动效应的本质特征，与Kyle (1985)理论框架下$\lambda$值的横截面特征形成鲜明差异。
+
+\subsubsection{时间序列相关性与回归分析}
+
+为进一步验证Aldridge (2012) OLS实证框架下$\lambda$值（Aldridge\_Lambda\_OLS\_LR）的时间序列特征，本文按个股分组（单只股票有效观测值≥15），测算每只股票$\lambda$与三类对数化核心指标的时间序列相关系数，并开展单变量OLS回归分析：对数化换手率（$\text{Log\_Turnover}$，交易活跃度）、对数化市值（$\text{Log\_Market\_Cap}$，公司规模）、对数化Amihud非流动性指标（$\text{Log\_Aminud}$，价格冲击成本）。
+
+\begin{figure}[H]  
+    \centering 
+    \includegraphics[width=0.9\textwidth]{特征分析/Aldridge_Lambda_OLS_LR_time_series_analysis_log.png}  
+    \caption{Aldridge\_Lambda\_OLS\_LR的时间序列相关性与回归系数分布} 
+    \label{fig:Aldridge_Lambda_OLS_LR_time_series_analysis_log}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Aldridge\_Lambda\_OLS\_LR时间序列分析核心统计结果}
+    \label{tab:Aldridge_Lambda_OLS_LR_time_series_analysis_summary}
+    \small
+    \resizebox{\linewidth}{!}{
+    \begin{tabular}{lcccccccc}
+    \toprule
+    \multirow{2}{*}{指标} & \multicolumn{3}{c}{相关性系数} & \multicolumn{4}{c}{回归系数（单变量OLS）} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-8}
+    & 均值 & 中位数 & 正占比 & 均值 & 中位数 & 正占比 & 显著比例 & 平均$R^2$ \\
+    \midrule
+    $\text{Log\_Turnover}$ & 0.3215 & 0.3394 & 91.2\% & 0.0011 & 0.0011 & 91.2\% & 82.3\% & 0.1482 \\
+    $\text{Log\_Market\_Cap}$ & 0.1408 & 0.1479 & 72.1\% & 0.0032 & 0.0023 & 72.1\% & 61.2\% & 0.0564 \\
+    $\text{Log\_Aminud}$ & -0.0406 & -0.0289 & 42.5\% & -0.0002 & -0.0001 & 42.5\% & 42.5\% & 0.0231 \\
+    \bottomrule
+    \multicolumn{9}{l}{\footnotesize 注：1. 显著性比例基于$p<0.05$的统计检验；2. 正占比统计个股层面系数为正的比例。} \\
+    \end{tabular}
+    }
+\end{table}
+
+结合表\ref{tab:Aldridge_Lambda_OLS_LR_time_series_analysis_summary}与图\ref{fig:Aldridge_Lambda_OLS_LR_time_series_analysis_log}的分布特征，核心发现如下：
+
+\begin{itemize}
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR与$\text{Log\_Turnover}$：稳定正向时间序列关联。}  
+    个股层面二者相关系数均值达0.3215（中位数0.3394），91.2\%的股票呈正相关；回归系数均值为0.0011，82.3\%的股票通过5\%水平显著性检验（平均$R^2=0.1482$）。该结果印证Aldridge (2012)模型的时间序列有效性：个股交易活跃度在时间维度上提升时，订单流的持续性与不平衡程度同步增加，标准化净订单流对收益率的驱动效应增强，最终推高$\lambda$值，且该规律具备较强的个股层面稳健性。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR与$\text{Log\_Market\_Cap}$：弱正向关联且显著性中等。}  
+    相关系数均值为0.1408（中位数0.1479），72.1\%的股票呈正相关；回归系数均值0.0032，61.2\%的股票统计显著（平均$R^2=0.0564$）。与横截面的“无关联”不同，时间维度上个股市值增长伴随$\lambda$上升，核心原因在于：个股市值扩张往往伴随业务复杂度提升与投资者结构多元化，订单流的异质性与波动幅度增加，导致标准化净订单流对价格的驱动效应放大，体现了公司规模动态变化对“订单流-收益率”联动关系的边际影响。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR与$\text{Log\_Aminud}$：微弱负向关联且显著性较弱。}  
+    相关系数均值为-0.0406（中位数-0.0289），仅42.5\%的股票呈正相关；回归系数均值-0.0002，42.5\%的股票统计显著（平均$R^2=0.0231$）。与横截面的“显著负相关”相比，时间维度上二者关联大幅弱化，原因在于：时间序列中，Amihud指标受交易规模、市场情绪等短期因素驱动，而Aldridge\_Lambda\_OLS\_LR受订单流结构（主动买/卖强度）的动态变化影响，二者的短期驱动因素差异导致长期稳定关联消失，仅呈现微弱的负向趋势。
+\end{itemize}
+
+综上，时间序列维度下Aldridge\_Lambda\_OLS\_LR的核心特征与横截面维度既有延续性也有差异：与换手率的正向关联持续稳定且显著性较高，验证了该指标捕捉“订单流-收益率”联动效应的核心功能；与市值从“无关联”转为“弱正向关联”，体现了公司规模动态变化的影响；与Amihud指标的负向关联从“显著稳定”转为“微弱分散”，反映了短期因素对两类流动性测度指标的差异化驱动。整体而言，Aldridge\_Lambda\_OLS\_LR在时间序列上仍能有效捕捉订单流与收益率的联动特征，但其与传统流动性指标的关联受维度差异影响较大，这与该指标基于OLS回归的实证构建逻辑高度一致。
+
+\subsection{Aldridge\_Lambda\_OLS\_Trade相关性分析}
+\subsubsection{横截面相关性与回归分析}
+
+为检验基于Aldridge (2012) OLS实证框架、结合逐笔成交主动买卖识别的$\lambda$值（Aldridge\_Lambda\_OLS\_Trade）在横截面上的有效性，本文每日计算其与三类核心指标的相关性，并进行横截面回归分析：对数化换手率（$\text{Log\_Turnover}$，衡量交易活跃度）、对数化市值（$\text{Log\_Market\_Cap}$，衡量公司规模）、对数化Amihud非流动性指标（$\text{Log\_Aminud}$，衡量价格冲击成本）。该指标的净订单流基于真实成交数据构造（通过订单号先后识别主动买卖），更贴近Kyle模型中“订单流”的核心定义。
+
+\begin{figure}[H]  
+    \centering 
+    \includegraphics[width=0.9\textwidth]{特征分析/cross_sectional_analysis_Aldridge_Lambda_OLS_Trade_log_variables.png}  
+    \caption{Aldridge\_Lambda\_OLS\_Trade的横截面相关性与回归系数时间序列} 
+    \label{fig:cross_sectional_analysis_Aldridge_Lambda_OLS_Trade_log_variables}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Aldridge\_Lambda\_OLS\_Trade横截面分析核心统计结果}
+    \label{tab:cross_sectional_analysis_Aldridge_Lambda_OLS_Trade_summary}
+    \small
+    \resizebox{\linewidth}{!}{
+    \begin{tabular}{lcccccc}
+    \toprule
+    \multirow{2}{*}{指标} & \multicolumn{3}{c}{相关性系数} & \multicolumn{3}{c}{回归系数（单变量OLS）} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-7}
+    & 均值 & 中位数 & 正负占比（正/负） & 均值 & 显著性比例 & 平均$R^2$ \\
+    \midrule
+    $\text{Log\_Turnover}$ & 0.6250 & 0.6342 & 100.0\%/0.0\% & 0.0025 & 99.6\% & 0.3961 \\
+    $\text{Log\_Market\_Cap}$ & -0.0318 & -0.0403 & 30.1\%/69.9\% & -0.0001 & 15.0\% & 0.0063 \\
+    $\text{Log\_Aminud}$ & 0.1866 & 0.1880 & 98.5\%/1.5\% & 0.0006 & 83.1\% & 0.0413 \\
+    \bottomrule
+    \multicolumn{7}{l}{\footnotesize 注：1. 显著性比例基于$p<0.05$的统计检验；2. 正负占比统计有效样本日中相关系数/回归系数为正/负的比例。} \\
+    \end{tabular}
+    }
+\end{table}
+
+结合表\ref{tab:cross_sectional_analysis_Aldridge_Lambda_OLS_Trade_summary}与图\ref{fig:cross_sectional_analysis_Aldridge_Lambda_OLS_Trade_log_variables}，核心发现如下：
+
+\begin{itemize}
+    \item \textbf{Aldridge\_Lambda\_OLS\_Trade与$\text{Log\_Turnover}$：强显著正向关联，印证真实订单流驱动逻辑。}  
+    两者日度相关系数均值高达0.6250（中位数0.6342），100\%的样本日呈正值；横截面回归系数均值为0.0025，99.6\%通过5\%水平显著性检验（平均$R^2=0.3961$）。该结果与指标构造逻辑高度契合：Aldridge\_Lambda\_OLS\_Trade基于真实成交的主动买卖订单流，高换手率意味着市场交易活跃度提升，主动买/卖的不平衡程度加剧，标准化净订单流对收益率的驱动效应显著增强，最终推高$\lambda$值，且该关联的强度与稳定性接近Kyle (1985)理论框架下的$\lambda$值表现。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_Trade与$\text{Log\_Market\_Cap}$：弱负相关且显著性极低。}  
+    相关系数均值为-0.0318（中位数-0.0403），69.9\%的样本日呈负向关系；回归系数均值仅-0.0001，仅15.0\%的样本日具备统计显著性（平均$R^2=0.0063$）。这表明公司规模对真实成交订单流的横截面差异解释力极弱：大市值公司虽信息披露更充分，但主动买卖订单流的强度与结构受公司规模的边际影响有限，而Aldridge\_Lambda\_OLS\_Trade核心捕捉真实订单流与收益率的联动效应，因此与市值呈现微弱负向关联且缺乏稳健性。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_Trade与$\text{Log\_Aminud}$：中等强度正相关且显著性较高。}  
+    相关系数均值为0.1866（中位数0.1880），98.5\%的样本日呈正向关系；回归系数均值为0.0006，83.1\%的样本日统计显著（平均$R^2=0.0413$）。作为流动性的反向指标，Aldridge\_Lambda\_OLS\_Trade（真实订单流驱动的价格敏感度）与Amihud指标（价格冲击成本）的正向关联符合经济直觉：当市场非流动性（Amihud）上升时，真实订单流对价格的边际影响增强，$\lambda$值同步上升，二者形成稳定的正向联动，且关联强度与Kyle1985\_Lambda\_V3的横截面表现相近。
+\end{itemize}
+
+综上，基于真实成交订单流构造的Aldridge\_Lambda\_OLS\_Trade在横截面上展现出极强的有效性：与交易活跃度（换手率）呈强显著正相关，与非流动性（Amihud）呈中等显著正相关，且两类关联的一致性与稳健性突出；而与公司市值的关联微弱且显著性不足，体现了该指标核心捕捉“真实订单流-收益率”联动效应的本质特征，其横截面表现更贴近Kyle模型的理论预期。
+
+\subsubsection{时间序列相关性与回归分析}
+
+为进一步验证Aldridge\_Lambda\_OLS\_Trade的时间序列特征，本文按个股分组（单只股票有效观测值≥15），测算每只股票$\lambda$与三类对数化核心指标的时间序列相关系数，并开展单变量OLS回归分析：对数化换手率（$\text{Log\_Turnover}$，交易活跃度）、对数化市值（$\text{Log\_Market\_Cap}$，公司规模）、对数化Amihud非流动性指标（$\text{Log\_Aminud}$，价格冲击成本）。
+
+\begin{figure}[H]  
+    \centering 
+    \includegraphics[width=0.9\textwidth]{特征分析/Aldridge_Lambda_OLS_Trade_time_series_analysis_log.png}  
+    \caption{Aldridge\_Lambda\_OLS\_Trade的时间序列相关性与回归系数分布} 
+    \label{fig:Aldridge_Lambda_OLS_Trade_time_series_analysis_log}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Aldridge\_Lambda\_OLS\_Trade时间序列分析核心统计结果}
+    \label{tab:Aldridge_Lambda_OLS_Trade_time_series_analysis_summary}
+    \small
+    \resizebox{\linewidth}{!}{
+    \begin{tabular}{lcccccccc}
+    \toprule
+    \multirow{2}{*}{指标} & \multicolumn{3}{c}{相关性系数} & \multicolumn{4}{c}{回归系数（单变量OLS）} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-8}
+    & 均值 & 中位数 & 正占比 & 均值 & 中位数 & 正占比 & 显著比例 & 平均$R^2$ \\
+    \midrule
+    $\text{Log\_Turnover}$ & 0.6484 & 0.6703 & 100.0\% & 0.0044 & 0.0039 & 100.0\% & 100.0\% & 0.4301 \\
+    $\text{Log\_Market\_Cap}$ & 0.3368 & 0.3716 & 89.5\% & 0.0126 & 0.0125 & 89.5\% & 86.7\% & 0.1578 \\
+    $\text{Log\_Aminud}$ & -0.0074 & -0.0112 & 48.0\% & -0.0000 & -0.0001 & 48.0\% & 59.2\% & 0.0428 \\
+    \bottomrule
+    \multicolumn{9}{l}{\footnotesize 注：1. 显著性比例基于$p<0.05$的统计检验；2. 正占比统计个股层面系数为正的比例。} \\
+    \end{tabular}
+    }
+\end{table}
+
+结合表\ref{tab:Aldridge_Lambda_OLS_Trade_time_series_analysis_summary}与图\ref{fig:Aldridge_Lambda_OLS_Trade_time_series_analysis_log}的分布特征，核心发现如下：
+
+\begin{itemize}
+    \item \textbf{Aldridge\_Lambda\_OLS\_Trade与$\text{Log\_Turnover}$：极致稳定的正向时间序列关联。}  
+    个股层面二者相关系数均值达0.6484（中位数0.6703），100\%的股票呈正相关；回归系数均值为0.0044，全部通过5\%水平显著性检验（平均$R^2=0.4301$）。该结果印证了指标的时间序列有效性：个股交易活跃度在时间维度上提升时，真实主动买卖的订单流不平衡程度与持续性同步增强，标准化净订单流对收益率的驱动效应显著放大，最终推高$\lambda$值。相较于横截面维度，时间序列上的关联强度与显著性进一步提升，体现了真实订单流与换手率的长期稳定联动关系。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_Trade与$\text{Log\_Market\_Cap}$：中等强度正向关联且显著性极高。}  
+    相关系数均值为0.3368（中位数0.3716），89.5\%的股票呈正相关；回归系数均值0.0126，86.7\%的股票统计显著（平均$R^2=0.1578$）。与横截面的“弱负相关”形成鲜明对比，时间维度上个股市值增长伴随$\lambda$上升，核心原因在于：个股市值扩张往往伴随业务复杂度提升、投资者结构多元化，真实主动买卖订单流的异质性与波动幅度增加，导致标准化净订单流对价格的驱动效应放大，体现了公司规模动态变化对“真实订单流-收益率”联动关系的显著影响。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_Trade与$\text{Log\_Aminud}$：微弱负向关联且分散。}  
+    相关系数均值为-0.0074（中位数-0.0112），仅48.0\%的股票呈正相关；回归系数均值接近0，59.2\%的股票统计显著（平均$R^2=0.0428$）。与横截面的“中等正相关”不同，时间维度上二者关联大幅弱化且方向反转，原因在于：时间序列中，Amihud指标受交易规模、市场情绪等短期因素驱动，而Aldridge\_Lambda\_OLS\_Trade受真实主动订单流的动态结构（如主动买/卖的瞬时集中性）影响，二者的短期驱动因素差异导致长期稳定关联消失，仅呈现微弱的负向趋势。
+
+\end{itemize}
+
+综上，时间序列维度下Aldridge\_Lambda\_OLS\_Trade的核心特征与横截面维度既有延续性也有显著差异：与换手率的正向关联持续强化且具备极致显著性，验证了该指标捕捉“真实订单流-收益率”联动效应的核心功能；与市值从“弱负相关”转为“中等正相关”，体现了公司规模动态变化的实质性影响；与Amihud指标的关联从“中等正相关”转为“微弱负相关”，反映了短期因素对两类流动性测度指标的差异化驱动。整体而言，Aldridge\_Lambda\_OLS\_Trade在时间序列上展现出更强的有效性与稳定性，其核心关联特征更贴近Kyle模型的理论预期，这与其基于真实成交订单流的构造逻辑高度相关。
+
+\subsection{Aldridge\_Lambda\_OLS\_LR\_Classic相关性分析}
+\subsubsection{横截面相关性与回归分析}
+为检验基于Lee-Ready (1991)经典规则改进的Aldridge (2012) OLS实证框架$\lambda$值（Aldridge\_Lambda\_OLS\_LR\_Classic）在横截面上的有效性，本文每日计算其与三类核心指标的相关性，并进行横截面回归分析：对数化换手率（$\text{Log\_Turnover}$，衡量交易活跃度）、对数化市值（$\text{Log\_Market\_Cap}$，衡量公司规模）、对数化Amihud非流动性指标（$\text{Log\_Aminud}$，衡量价格冲击成本）。
+
+\begin{figure}[H]  
+    \centering 
+    \includegraphics[width=0.9\textwidth]{特征分析/cross_sectional_analysis_Aldridge_Lambda_OLS_LR_Classic_log_variables.png}  
+    \caption{Aldridge\_Lambda\_OLS\_LR\_Classic的横截面相关性与回归系数时间序列} 
+    \label{fig:cross_sectional_analysis_Aldridge_Lambda_OLS_LR_Classic_log_variables}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Aldridge\_Lambda\_OLS\_LR\_Classic横截面分析核心统计结果}
+    \label{tab:cross_sectional_analysis_Aldridge_Lambda_OLS_LR_Classic_summary}
+    \small
+    \resizebox{\linewidth}{!}{
+    \begin{tabular}{lcccccc}
+    \toprule
+    \multirow{2}{*}{指标} & \multicolumn{3}{c}{相关性系数} & \multicolumn{3}{c}{回归系数（单变量OLS）} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-7}
+    & 均值 & 中位数 & 正负占比（正/负） & 均值 & 显著性比例 & 平均$R^2$ \\
+    \midrule
+    $\text{Log\_Turnover}$ & -0.0903 & -0.0902 & 19.5\%/80.5\% & -0.0002 & 44.4\% & 0.0182 \\
+    $\text{Log\_Market\_Cap}$ & -0.0858 & -0.0844 & 8.6\%/91.4\% & -0.0002 & 31.2\% & 0.0112 \\
+    $\text{Log\_Aminud}$ & 0.0711 & 0.0681 & 83.1\%/16.9\% & 0.0001 & 30.1\% & 0.0110 \\
+    \bottomrule
+    \multicolumn{7}{l}{\footnotesize 注：1. 显著性比例基于$p<0.05$的统计检验；2. 正负占比统计有效样本日中相关系数/回归系数为正/负的比例。} \\
+    \end{tabular}
+    }
+\end{table}
+
+结合表\ref{tab:cross_sectional_analysis_Aldridge_Lambda_OLS_LR_Classic_summary}与图\ref{fig:cross_sectional_analysis_Aldridge_Lambda_OLS_LR_Classic_log_variables}，核心发现如下：
+
+\begin{itemize}
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR\_Classic与$\text{Log\_Turnover}$：弱负相关且显著性中等。}  
+    两者日度相关系数均值为-0.0903（中位数-0.0902），80.5\%的样本日呈负向关系；横截面回归系数均值为-0.0002，44.4\%通过5\%水平显著性检验（平均$R^2=0.0182$）。该弱负向关联与Aldridge (2012)原始框架形成差异，核心原因在于：Aldridge\_Lambda\_OLS\_LR\_Classic基于Lee-Ready规则推断订单流方向，存在固有识别误差，而高换手率环境下订单流复杂性提升，推断误差进一步放大，导致$\lambda$与换手率的正向逻辑被稀释，转而呈现微弱负相关。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR\_Classic与$\text{Log\_Market\_Cap}$：弱负相关且显著性较低。}  
+    相关系数均值为-0.0858（中位数-0.0844），91.4\%的样本日呈负向关系；回归系数均值为-0.0002，仅31.2\%的样本日具备统计显著性（平均$R^2=0.0112$）。这表明大市值公司的$\lambda$值略低，可能因为大市值公司报价更频繁、买卖价差更稳定，Lee-Ready规则的订单流推断误差更小，$\lambda$值更接近真实订单流驱动效应，整体波动较小，从而与市值形成微弱负向关联，但解释力极弱。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR\_Classic与$\text{Log\_Aminud}$：弱正相关且显著性较低。}  
+    相关系数均值为0.0711（中位数0.0681），83.1\%的样本日呈正向关系；回归系数均值为0.0001，30.1\%的样本日统计显著（平均$R^2=0.0110$）。作为流动性相关指标，二者的弱正向关联符合直觉，但相关性强度远低于Aldridge原始框架，原因在于：Amihud指标直接反映价格冲击成本，而Aldridge\_Lambda\_OLS\_LR\_Classic受订单流推断误差影响，对流动性的捕捉精度下降，导致关联弱化。
+\end{itemize}
+
+综上，基于Lee-Ready规则的Aldridge\_Lambda\_OLS\_LR\_Classic在横截面上与三类核心指标的关联均呈现“弱相关、低解释力”特征：与换手率呈弱负相关，与市值呈弱负相关，与Amihud呈弱正相关，且各类关联的显著性普遍较低。这一结果与该指标的构造逻辑高度一致——Lee-Ready规则降低了数据依赖，但订单流方向推断误差导致$\lambda$对流动性与公司特征的敏感度下降，横截面区分能力弱于基于逐笔成交数据的Aldridge原始框架。
+
+\subsubsection{时间序列相关性与回归分析}
+
+为进一步验证基于Lee-Ready规则的Aldridge (2012) OLS实证框架$\lambda$值（Aldridge\_Lambda\_OLS\_LR\_Classic）的时间序列特征，本文按个股分组（单只股票有效观测值≥15），测算每只股票$\lambda$与三类对数化核心指标的时间序列相关系数，并开展单变量OLS回归分析：对数化换手率（$\text{Log\_Turnover}$，交易活跃度）、对数化市值（$\text{Log\_Market\_Cap}$，公司规模）、对数化Amihud非流动性指标（$\text{Log\_Aminud}$，价格冲击成本）。
+
+\begin{figure}[H]  
+    \centering 
+    \includegraphics[width=0.9\textwidth]{特征分析/Aldridge_Lambda_OLS_LR_Classic_time_series_analysis_log.png}  
+    \caption{Aldridge\_Lambda\_OLS\_LR\_Classic的时间序列相关性与回归系数分布} 
+    \label{fig:Aldridge_Lambda_OLS_LR_Classic_time_series_analysis_log}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Aldridge\_Lambda\_OLS\_LR\_Classic时间序列分析核心统计结果}
+    \label{tab:Aldridge_Lambda_OLS_LR_Classic_time_series_analysis_summary}
+    \small
+    \resizebox{\linewidth}{!}{
+    \begin{tabular}{lcccccccc}
+    \toprule
+    \multirow{2}{*}{指标} & \multicolumn{3}{c}{相关性系数} & \multicolumn{4}{c}{回归系数（单变量OLS）} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-8}
+    & 均值 & 中位数 & 正占比 & 均值 & 中位数 & 正占比 & 显著比例 & 平均$R^2$ \\
+    \midrule
+    $\text{Log\_Turnover}$ & -0.0131 & -0.0190 & 46.9\% & -0.0002 & -0.0000 & 46.9\% & 60.5\% & 0.0490 \\
+    $\text{Log\_Market\_Cap}$ & -0.0253 & -0.0216 & 45.2\% & -0.0002 & -0.0003 & 45.2\% & 42.2\% & 0.0257 \\
+    $\text{Log\_Aminud}$ & 0.0598 & 0.0704 & 72.1\% & 0.0003 & 0.0002 & 72.1\% & 38.8\% & 0.0176 \\
+    \bottomrule
+    \multicolumn{9}{l}{\footnotesize 注：1. 显著性比例基于$p<0.05$的统计检验；2. 正占比统计个股层面系数为正的比例。} \\
+    \end{tabular}
+    }
+\end{table}
+
+结合表\ref{tab:Aldridge_Lambda_OLS_LR_Classic_time_series_analysis_summary}与图\ref{fig:Aldridge_Lambda_OLS_LR_Classic_time_series_analysis_log}的分布特征，核心发现如下：
+
+\begin{itemize}
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR\_Classic与$\text{Log\_Turnover}$：近乎无相关但显著性较高。}  
+    个股层面二者相关系数均值仅为-0.0131（中位数-0.0190），46.9\%的股票呈正相关；回归系数均值为-0.0002，60.5\%的股票通过5\%水平显著性检验，但平均$R^2$仅为0.0490。这一矛盾特征源于：时间维度上，换手率波动与Lee-Ready规则的推断误差动态变化相互叠加，虽部分个股因样本量积累呈现统计显著性，但实际经济意义上的关联极其微弱，$\lambda$对交易活跃度的时间序列敏感度极低。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR\_Classic与$\text{Log\_Market\_Cap}$：微弱负相关且显著性中等。}  
+    相关系数均值为-0.0253（中位数-0.0216），45.2\%的股票呈正相关；回归系数均值-0.0002，42.2\%的股票统计显著（平均$R^2=0.0257$）。与横截面结果一致，时间维度上个股市值增长仍伴随$\lambda$微弱下降，原因在于：市值扩张过程中，公司信息透明度与交易规范性提升，订单流结构更稳定，Lee-Ready规则的推断误差减小，$\lambda$值呈现微弱下行趋势，但该效应的经济强度仍可忽略。
+
+    \item \textbf{Aldridge\_Lambda\_OLS\_LR\_Classic与$\text{Log\_Aminud}$：弱正相关且显著性较低。}  
+    相关系数均值为0.0598（中位数0.0704），72.1\%的股票呈正相关；回归系数均值0.0003，38.8\%的股票统计显著（平均$R^2=0.0176$）。时间维度上，二者的弱正向关联延续了横截面特征，但关联强度进一步弱化，核心原因在于：Amihud指标的短期波动受市场情绪、资金流向等因素驱动，而Aldridge\_Lambda\_OLS\_LR\_Classic受订单流推断误差的随机干扰，导致长期稳定关联难以形成。
+\end{itemize}
+
+综上，时间序列维度下Aldridge\_Lambda\_OLS\_LR\_Classic的核心特征与横截面维度高度一致：与三类核心指标均呈弱关联，虽部分关联的统计显著性有所提升，但经济解释力极低（平均$R^2$≤0.0490）。这一结果验证了该指标的构造局限——Lee-Ready规则的订单流推断误差在时间维度上难以抵消，导致$\lambda$无法有效捕捉流动性与公司特征的动态变化，其时间序列区分能力弱于基于逐笔成交数据的Aldridge原始框架。但考虑到该指标对数据要求较低（仅需Level-2快照数据），其弱相关性特征仍具备一定实用价值，可作为数据受限场景下的流动性参考指标。
+
+\section{预测能力评估}
+
+在前文对四种 $\lambda$ 指标的构造方法及其静态分布特征进行讨论的基础上，本节进一步检验这些流动性度量是否具有预测股票次日收益率的能力。我们将从基础版和进阶版两个层面进行分析，基础版采用传统单因子方法，进阶版则引入控制变量以检验因子的增量预测能力。
+
+\subsection{基础版的预测能力评估}
+
+基础版分析采用传统的单因子预测框架，通过横截面回归和分组回测两种互为补充的方法，考察单期 $\lambda$ 指标对次日收益率的预测能力。所有实证结果均基于沪深300成分股样本，并以日度收盘到收盘收益作为“次日收益率”的衡量口径。
+
+\subsubsection{横截面回归：单期 $\lambda$ 对次日收益的线性预测}
+
+首先，我们在每个交易日 $t$ 上构建截面回归，将截面上的次日个股收益率回归到当日的 $\lambda$ 因子值上：
+\begin{equation}
+R_{i,t+1} = \alpha_t + \beta_t \lambda_{i,t} + \varepsilon_{i,t+1},
+\end{equation}
+其中 $R_{i,t+1}$ 表示股票 $i$ 在 $t+1$ 日的收盘到收盘收益率，$\lambda_{i,t}$ 分别取 \breaktt{Kyle1985\_Lambda\_V1}、\breaktt{Aldridge\_Lambda\_OLS\_LR}、\breaktt{Aldridge\_Lambda\_OLS\_Trade} 和 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 四种因子。为了评估整体预测力，我们对每只股票分别在时间序列上回归，并在股票维度上汇总 Pearson 相关系数、回归系数 $\beta$ 及 $R^2$ 的均值和中位数，同时统计正相关股票比例以及 $|t(\beta)|>2$ 的显著股票比例。
+
+表~\ref{tab:lambda-reg-summary} 汇总了上述横截面回归的核心统计量。
+
+\begin{table}[htbp]
+  \centering
+  \caption{四类 $\lambda$ 因子与次日收益的横截面回归汇总统计}
+  \label{tab:lambda-reg-summary}
+  \resizebox{\textwidth}{!}{
+  \begin{tabular}{lrrrrr}
+    \toprule
+    因子 & 平均Pearson & 平均$R^2$（\%） & 平均$\beta$ & 正相关股票数 & $|t(\beta)|>2$ 股票数 \\
+    \midrule
+    Kyle1985\_Lambda\_V1          & 0.0354 & 0.88 & 0.1129 & 126/192 & 32/192 \\
+    Aldridge\_Lambda\_OLS\_LR     & -0.0288& 0.56 & -0.0649& 51/192  & 17/192 \\
+    Aldridge\_Lambda\_OLS\_Trade  & 0.0463 & 0.81 & 0.3490 & 140/192 & 30/192 \\
+    Aldridge\_Lambda\_OLS\_LR\_Classic & 0.0363 & 0.91 & 0.4804 & 101/192 & 35/192 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+从整体拟合优度看，四个因子的平均 $R^2$ 均低于 1\%，中位数 $R^2$ 也集中在 0.2\%--0.5\% 区间。这说明，在单因子框架下，高频流动性指标对个股次日收益时间序列的解释度本身就很有限，本质上只能提供弱信号而难以成为主导性定价因子。
+
+就方向和显著性而言，理论型 \breaktt{Kyle1985\_Lambda\_V1} 与基于真实成交的 \breaktt{Aldridge\_Lambda\_OLS\_Trade} 呈现出相似的"正向冲击溢价"：两者的平均 Pearson 相关系数分别为 0.035 和 0.046，约三分之二的股票相关系数为正，$\beta$ 的截面均值分别为 0.11 和 0.35。在 192 只样本股票中，二者 $|t(\beta)|>2$ 的显著股票数分别为 32 和 30，约占样本的六分之一。这表明，在相当一部分个股上，"高 $\lambda$ 对应略高的后续收益"这一线性关系是可以被统计检验支持的，而且基于真实成交构造的 OLS 版 $\lambda$ 与理论型 $\lambda$ 在排序方向上高度一致。
+
+基于挂单结构的 \breaktt{Aldridge\_Lambda\_OLS\_LR} 则给出了截然不同的信号。该因子的平均相关系数为负（约 $-0.03$），平均回归系数 $\beta$ 亦为负，正相关股票仅占约四分之一，显著股票比例更低。这意味着，在多数股票上，"买一挂单相对更厚"的高 $\lambda$ 反而对应略低的次日收益，方向与理论型及基于成交的 $\lambda$ 相反，且线性关系较弱。更可能的解释是，买卖盘挂单更多反映了做市商和流动性提供者的被动报价行为，而非信息驱动的订单流，从而在收益预测中出现方向错配。
+
+Lee--Ready 规则下的 Aldridge\_Lambda\_OLS\_LR\_Classic 在方向上更接近理论预期：平均相关系数和平均 $\beta$ 均为正，显著股票数也略高于前两者。然而，该因子的 $\beta$ 截面标准差高达约 1.18，远超其他版本，说明少数极端个股的高杠杆系数严重拉升了截面均值，其“平均效果”并不稳健。结合前文的描述性统计可以看到，这一版本在截面上表现为系数水平被压缩、波动却被放大，经济含义相对模糊。
+
+从方法论角度看，这一组横截面回归结果给出的信息是清晰的：一方面，高频流动性因子对沪深300成分股次日收益截面的解释力整体有限，单因子平均 $R^2$ 长期低于 1\%；另一方面，在这一有限框架内，理论型 Kyle’s $\lambda$ 与基于真实逐笔成交的 Aldridge\_Lambda\_OLS\_Trade 在方向与显著性上最为一致，而基于挂单或通过 Lee--Ready 规则推断方向的版本，则要么给出相反的收益排序信号，要么在截面上高度不稳定。这再次强调了“以真实成交衡量订单流”在信息含量上的优势，也为后文在多因子模型中如何组合和使用不同版本的 $\lambda$ 提供了经验依据。
+
+\subsubsection{分组回测：按 $\lambda$ 大小分组的次日收益差异}
+
+为更贴近实际投资视角，我们在横截面回归之外，还基于每日的 $\lambda$ 值进行分组回测。具体做法参照传统因子回测文献：在每个调仓日 $t$，按照因子值从小到大将样本股票划分为 $G=10$ 个等人数分组（十分位组合），并在 $t+1$ 日持有整整一个交易日。以 $g=1$ 表示 $\lambda$ 最低的组合，$g=10$ 表示 $\lambda$ 最高的组合，则第 $g$ 组在 $t+1$ 日的平均收益记为 $R_{g,t+1}$。在此基础上，我们关心两类指标：一是各组组合次日平均收益的截面轮廓，即 $\{\overline{R}_g\}_{g=1}^{10}$ 的单调性；二是“多空组合”的表现，即以最低组为多头、最高组为空头构建的
+\begin{equation}
+\text{LS}^{\text{low-high}}_t = R_{1,t+1}-R_{10,t+1}
+\end{equation}
+或者反向构建的
+\begin{equation}
+\text{LS}^{\text{high-low}}_t = R_{10,t+1}-R_{1,t+1}
+\end{equation}
+所对应的累计收益曲线、年化收益率和信息比率。实际计算中，我们对 $\{\text{LS}_t\}$ 的时间序列进一步统计其平均日收益、Newey--West 校正后的 t 统计量以及年化夏普比率，以衡量因子溢价的统计与经济显著性。
+
+以 Kyle1985\_Lambda\_V1 的回测结果（\breaktt{Kyle1985\_Lambda\_V1\_Backtest} 文件夹）为例，分组收益表格显示，不同 $\lambda$ 分组的次日平均收益在全样本上并未呈现出明确的单调结构：中间组（如第 4--7 组）的平均收益水平与两端组别相差不大，最低组与最高组之间的收益差异在统计上亦未达到显著水平。根据回测摘要，该因子的 IC 均值仅为 0.0017，t 统计量为 0.12，显著性极低。对应的低减高多空组合 $\text{LS}^{\text{low-high}}$ 的日度平均收益为 0.0014，多空夏普比率为 1.1265，但由于因子预测能力不显著，其累计收益曲线大致围绕零轴上下小幅波动，长期不表现出显著的趋势性。\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\textwidth]{Kyle1985_Lambda_V1_Backtest/Kyle1985_Lambda_V1_综合报告.png}
+  \caption{Kyle1985\_Lambda\_V1 分组回测综合报告}
+  \label{fig:kyle-lambda-comprehensive}
+\end{figure}
+这一现象与横截面回归的发现一致，说明理论型 Kyle’s $\lambda$ 在沪深300样本中难以单独构成一条稳健可交易的收益排序因子。
+
+与此形成对照的是 Aldridge\_Lambda\_OLS\_Trade 的分组回测结果（\breaktt{Aldridge\_Lambda\_OLS\_Trade\_Backtest} 文件夹）。在该因子下，按 $\lambda$ 从小到大排序的组合显示出更为清晰的结构特征：在大部分样本期内，低 $\lambda$ 组合（如第 1--2 组）的次日平均收益显著高于高 $\lambda$ 组合（如第 9--10 组），低减高多空策略 $\text{LS}^{\text{low-high}}$ 在样本期内获得了整体向上的累计收益曲线。根据回测摘要，该因子的 IC 均值为 0.0019，t 统计量为 0.13；低减高多空组合的日度平均收益为 0.0011，对应的 Newey--West t 统计量虽未达到传统显著性水平，但多空夏普比率为 0.8922，表现相对稳健。从市值分层的双重分组结果看，各市值组内均呈现出一定的"低 $\lambda$ 高收益"特征，特别是市值组 2 的多空收益达到 0.0020。\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\textwidth]{Aldridge_Lambda_OLS_Trade_Backtest/Aldridge_Lambda_OLS_Trade_综合报告.png}
+  \caption{Aldridge\_Lambda\_OLS\_Trade 分组回测综合报告}
+  \label{fig:aldridge-trade-comprehensive}
+\end{figure}
+这从排序收益的角度进一步印证了基于真实主动买卖成交构造的 $\lambda$ 具有一定的正向预测能力：流动性冲击越小（价格对订单流越不敏感）的股票，在后续一个交易日中往往取得相对更优的收益表现。
+
+相反，基于挂单的 \breaktt{Aldridge\_Lambda\_OLS\_LR} 和基于 Lee--Ready 规则的 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 在分组回测中的表现则较为平淡。\breaktt{Aldridge\_Lambda\_OLS\_LR} 的 IC 均值为 0.0088，t 统计量为 1.21，虽然绝对值相对较高但仍未达到显著水平；其低减高多空组合的日度平均收益为 0.0008，多空夏普比率为 1.3492，但十分位组合平均收益在全样本视角下难以形成稳定的单调关系，累计收益曲线在零轴附近呈现出明显的均值回复特征。\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\textwidth]{Aldridge_Lambda_OLS_LR_Backtest/Aldridge_Lambda_OLS_LR_综合报告.png}
+  \caption{Aldridge\_Lambda\_OLS\_LR 分组回测综合报告}
+  \label{fig:aldridge-lr-comprehensive}
+\end{figure}
+
+而 Aldridge\_Lambda\_OLS\_LR\_Classic 由于因子值本身高度压缩，分组之间的因子差异有限。根据回测摘要，其 IC 均值为 -0.0072，t 统计量为 -1.22；低减高多空组合的日度平均收益为 -0.0007，多空夏普比率为 -1.3047，表现为负向特征。\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\textwidth]{Aldridge_Lambda_OLS_LR_Classic_Backtest/Aldridge_Lambda_OLS_LR_Classic_综合报告.png}
+  \caption{Aldridge\_Lambda\_OLS\_LR\_Classic 分组回测综合报告}
+  \label{fig:aldridge-lr-classic-double-sort}
+\end{figure}
+对应的分组收益曲线在统计和经济意义上都不具备显著的区分度，多空组合的波动主要反映的是市场噪声而非系统性的流动性溢价。
+
+从投资实现角度来看，即便是对表现相对较好的 Aldridge\_Lambda\_OLS\_Trade 因子，引入现实的交易成本和冲击成本之后，可实现的净因子收益仍可能明显低于名义上的多空组合收益。这一方面是由于基于高频流动性信息构造的日度因子往往伴随着较高的换手率，另一方面也反映了在高流动性蓝筹股票池中，任何依赖短期流动性错配的套利策略都面临较强的竞争压力。
+
+\subsection{进阶版的预测能力评估}
+
+进阶版分析引入控制变量以检验 $\lambda$ 因子的增量预测能力，重点考察在控制市值等传统定价因子的情况下，$\lambda$ 指标是否仍能提供显著的预测信息。
+
+\subsubsection{控制多因子的横截面回归}
+
+为识别 Kyle's $\lambda$ 对次日收益率的纯净预测力，本小节构建多因子横截面回归模型，通过系统的数据处理与变量控制，剥离非流动性补偿因素的干扰，验证其对信息风险溢价的解释能力。
+
+\paragraph{数据预处理与变量构造}
+针对 $\lambda$ 高频估计可能存在的极端值问题，本研究在每个交易日横截面内对原始 $\lambda$ 进行 1\% 与 99\% 水平的 Winsorize 处理，以消除极端订单流冲击导致的尾部噪声。进一步地，为剥离可观测摩擦对 $\lambda$ 的影响，将 Winsorize 后的 $\lambda$ 对同期控制变量进行每日横截面回归：
+\begin{equation}
+\lambda_{i,t} = \alpha_t + \sum_{k} \delta_{k,t} Z_{k,i,t} + \lambda^\perp_{i,t},
+\end{equation}
+其中 $Z_{k,i,t}$ 为同期控制变量集合，残差项 $\lambda^\perp_{i,t}$ 定义为“纯净”$\lambda$ 指标，该指标剔除了可被观测摩擦解释的部分，仅反映与潜在私有信息强度相关的逆向选择成本。
+
+在被解释变量构造上，本研究采用“隔夜开盘→次日开盘”的对数收益率 $R^{o\rightarrow o}_{i,t+1}$，以避免收盘–收盘收益将集合竞价冲击带入次日收益；同时将隔夜收益段单独拆分处理，以控制信息事件在开盘瞬间可能引发的价格反转效应。
+
+\paragraph{控制变量选择与理由}
+本研究选取的控制变量均基于金融理论与实证文献的双重支撑，具体如下：
+
+相对买卖价差（rel\_spread）作为核心控制变量之一，其理论依据来源于 Glosten-Harris 分解框架---价差本身包含与 $\lambda$ 理论同源的逆向选择成分，若遗漏该变量，将可能导致价差的次日收敛反转效应被误归为流动性溢价。
+
+隔夜收益（overnight\_ret）用于捕获收盘至开盘间的信息冲击，若不加以控制，$\lambda$ 系数将吸收“隔夜已涨→次日回落”的经典反转模式，进而导致对信息风险溢价的高估。
+
+已实现波动率（rv5）采用 5 分钟高频收益平方和计算，用于控制市场波动对短期收益的已知影响；换手率（turnover）则用于控制交易活跃度对短期收益的潜在影响。
+
+市值对数（log\_me）和 20 日动量（mom20）的引入，旨在分别剥离规模溢价效应与中期动量效应对短期收益的影响，确保 $\lambda$ 系数能够准确反映信息风险溢价。
+
+\paragraph{回归模型设定}
+本研究的核心回归方程设定为：
+\begin{equation}
+R^{o\rightarrow o}_{i,t+1} = \alpha + \beta \lambda^\perp_{i,t} + \sum_{k} \gamma_k Z_{k,i,t} + \alpha_t + \gamma_j + \varepsilon_{i,t+1},
+\end{equation}
+其中 $\alpha_t$ 为时间固定效应（共 249 个日期哑变量），$\gamma_j$ 为行业固定效应（共 21 个证监会一级行业哑变量）。通过引入双重固定效应，$\lambda^\perp$ 的系数 $\beta$ 可解释为“在同一行业、同一天内，相对于同行业其他股票的残余流动性成本所要求的次日收益补偿”。
+
+在统计推断层面，本研究采用股票与日期双向聚类的标准误估计方法，以修正同一股票的序列相关与同日截面相关的双重结构，确保统计推断的稳健性。
+
+\paragraph{回归结果分析}
+本研究的回归分析基于严格筛选的样本：192 只沪深300成分股在 2024 年 1 月至 2025 年 11 月期间的 232 个交易日数据，经缺失值清洗后形成 44,472 个有效观测值。变量正交化处理有效消除了共线性问题，回归系数的估计结果具有统计稳定性。
+
+表 \ref{tab:lambda-reg-results} 报告了四种 $\lambda$ 因子的回归结果，所有结果均采用股票与日期双向聚类标准误进行统计推断。本研究将 $\lambda$ 因子分为两类：理论值（Kyle1985\_Lambda\_V1，基于理论模型的理想化度量）和基于成交数据计算的实证值（其余三个，基于真实交易数据构建）。
+
+\begin{table}[htbp]
+  \centering
+  \caption{四种 $\lambda$ 因子的多因子回归结果}
+  \label{tab:lambda-reg-results}
+  \resizebox{\textwidth}{!}{
+  \begin{tabular}{lrrrrr}
+    \toprule
+    因子 & $\beta_{\lambda^\perp}$ & t值 & R$^2$ & 原始$\lambda$系数 & 原始t值 \\
+    \midrule
+    Kyle1985\_Lambda\_V1              & 0.0132 & 0.28 & 0.2333 & 0.0630 & 1.14 \\
+    Aldridge\_Lambda\_OLS\_LR         & -0.0045 & -0.25 & 0.2333 & 0.0422 & 0.96 \\
+    Aldridge\_Lambda\_OLS\_Trade      & 0.0755 & 0.64 & 0.2334 & 0.1938 & 1.38 \\
+    Aldridge\_Lambda\_OLS\_LR\_Classic& -0.1540 & -2.20** & 0.2335 & 0.2472 & 1.28 \\
+    \bottomrule
+    \multicolumn{6}{l}{注：*、**、*** 分别表示在 10\%、5\%、1\% 水平上显著; 标准误采用股票与日期双向聚类。}
+  \end{tabular}}
+\end{table}
+
+回归结果显示，不同 $\lambda$ 因子的预测能力存在显著差异，且高度依赖于因子的构造方法。从方向上看，基于真实逐笔成交的 \breaktt{Aldridge\_Lambda\_OLS\_Trade} 因子系数为正（0.0755，t = 0.64），理论型的 Kyle1985\_Lambda\_V1 因子也为正（0.0132，t = 0.28），均符合 Kyle 模型中 $\lambda$ 对收益率具有正向预测作用的理论直觉，即信息风险越高（$\lambda$ 越大），预期收益率越高。
+
+值得注意的是，基于 Lee--Ready 规则的 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 因子呈现出统计显著的系数（-0.1540，t = -2.20，5\% 水平显著），其方向与理论预期不一致。这一结果可能源于数据构造或模型设定层面的问题，需要在后续研究中进一步检验。此外，理论型的 Kyle1985\_Lambda\_V1 因子和基于挂单量的 Aldridge\_Lambda\_OLS\_LR 因子均未表现出统计显著性。
+
+进一步分析发现，"纯净"$\lambda$ 指标（$\lambda^\perp$）与原始 $\lambda$ 指标存在系统性差异，原始 $\lambda$ 的系数绝对值普遍大于"纯净"$\lambda$，表明原始因子中包含大量可被观测摩擦解释的成分。回归模型的 R$^2$ 约为 0.233，在日内高频收益预测研究中属于较高水平，表明通过系统控制多维度摩擦因素，能够识别出与信息风险相关的收益预测信号。
+
+\paragraph{经济显著性与稳健性检验}
+为确保研究结论的可靠性，本研究从多维度开展系统的稳健性检验，并对结果的经济显著性进行深入分析。
+
+在稳健性检验方面，我们首先通过替换核心解释变量的度量方法，考察不同 $\lambda$ 构造方式对结果的影响。检验显示，大部分因子的核心回归系数方向与显著性基本保持不变，其中 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 因子的负向显著性在所有检验中均稳定存在，这一结果可能源于数据构造或模型设定层面的问题，需要在后续研究中进一步探讨。其次，我们通过变量剔除方法评估模型稳健性，以 \breaktt{Kyle1985\_Lambda\_V1} 因子为例，在剔除隔夜收益变量后，$\beta_{\lambda^\perp}$ 仅从 $0.0132$ 小幅变动至 $0.0135$，表明模型对控制变量选择具有较强的稳健性，正交化处理已有效剥离主要摩擦因素的影响，模型系数并非由单一控制变量驱动。最后，我们比较"纯净"$\lambda$ 与原始 $\lambda$ 的表现差异，发现两者存在系统性偏离，以 \breaktt{Aldridge\_Lambda\_OLS\_LR\_Classic} 为例，原始系数为正（$0.2472$）而"纯净"系数为负（$-0.1540$），这反映了可观测摩擦因素对 $\lambda$ 因子的复杂影响。
+
+从经济显著性角度分析，尽管单个 $\lambda$ 因子的边际效应在统计上有限，但考虑到 A 股市场的高流动性特征和日内高频交易的极低交易成本，即使微小的收益差异也可能转化为实际的投资价值。以基于真实逐笔成交的 \texttt{Aldridge\_Lambda\_OLS\_Trade} 因子为例，其系数为 $0.0755$，意味着信息风险每增加1个标准差，次日收益率预期提升约7.55个基点，这一效应在高频交易策略中具有一定的经济意义。
+
+综合来看，本研究的稳健性检验结果具有较好的可靠性：正交化处理有效控制了可观测摩擦因素的影响，不同构造方式的 $\lambda$ 因子表现出显著差异，其中基于真实逐笔成交的 \texttt{Aldridge\_Lambda\_OLS\_Trade} 因子和理论型的 Kyle1985\_Lambda\_V1 因子呈现出符合 Kyle 模型理论预期的正向系数，为该模型在 A 股市场的适用性提供了初步支持。同时，\texttt{Aldridge\_Lambda\_OLS\_LR\_Classic} 因子的负向显著性结果需要从数据质量和模型设定等角度进一步研究。
+
+\subsubsection{控制市值因子的分组回测}
+
+为进一步评估 lambda 因子的稳健性并消除市值效应可能带来的偏误，我们通过双重分组（市值×Lambda）方法对因子表现进行深入分析。研究发现，lambda 因子的预测能力存在显著的市值异质性：基于真实成交数据的 Aldridge\_Lambda\_OLS\_Trade 因子在中等市值股票中表现最优，多空收益达到 0.0020，是小市值组的 2.2 倍；而理论模型计算的 Kyle1985\_Lambda\_V1 则表现出较强的市值稳定性，在各市值组的多空收益均维持在 0.0018-0.0024 区间内。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\textwidth]{Kyle1985_Lambda_V1_Backtest/Kyle1985_Lambda_V1_双重分组报告.png}
+  \caption{Kyle1985\_Lambda\_V1 双重分组回测报告}
+  \label{fig:marketcap-sort-comparison}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\textwidth]{Aldridge_Lambda_OLS_Trade_Backtest/Aldridge_Lambda_OLS_Trade_双重分组报告.png}
+  \caption{Aldridge\_Lambda\_OLS\_Trade 双重分组回测报告}
+  \label{fig:marketcap-sort-comparison}
+\end{figure}
+
+值得注意的是，基于订单簿数据的 Aldridge\_Lambda\_OLS\_LR 因子呈现出独特的市值梯度特征，其在大市值股票中的信息系数（IC）达到 0.0102，显著高于小市值组，这可能反映了大市值股票订单簿数据质量更高的事实。相比之下，采用 Lee-Ready 规则的 Aldridge\_Lambda\_OLS\_LR\_Classic 因子在所有市值组均表现出负向收益特征，进一步证实了该规则在沪深 300 样本中的系统性不适用性。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\textwidth]{Aldridge_Lambda_OLS_LR_Backtest/Aldridge_Lambda_OLS_LR_双重分组报告.png}
+  \caption{Aldridge\_Lambda\_OLS\_LR 双重分组回测报告}
+  \label{fig:marketcap-sort-comparison}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\textwidth]{Aldridge_Lambda_OLS_LR_Classic_Backtest/Aldridge_Lambda_OLS_LR_Classic_双重分组报告.png}
+  \caption{Aldridge\_Lambda\_OLS\_LR\_Classic 双重分组回测报告}
+  \label{fig:marketcap-sort-comparison}
+\end{figure}
+
+从统计显著性角度来看，中市值组普遍展现出更优的 t 统计量表现（如 \breaktt{Aldridge\_Lambda\_OLS\_Trade} 达到 0.82），而小市值组的噪声干扰更为明显，统计显著性相对较弱。这一发现为 lambda 因子在实际投资中的应用提供了重要参考：基于成交数据的因子更适合中等市值股票池，而订单簿数据的信息价值在大市值股票中更为突出。
+
+\subsubsection{lambda选股分析}
+
+为进一步检验 lambda 因子在实际投资中的应用价值，我们基于四种 lambda 因子对沪深 300 成分股进行了选股分析，选取了各因子下最大和最小的 10 支股票，并跟踪了它们在样本期内的表现。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Kyle1985\_Lambda\_V1 最大/最小 10 支股票选择结果}
+  \label{tab:kyle-lambda-selection}
+  \resizebox{\textwidth}{!}{
+  \begin{tabular}{lcccccc}
+    \toprule
+    \textbf{排名} & \textbf{股票代码} & \textbf{股票名称} & \textbf{行业} & \textbf{平均Lambda值} & \textbf{期末价格(元)} & \textbf{涨幅}\\
+    \midrule
+    \multicolumn{7}{c}{\textbf{最大Lambda值}}\\
+    \midrule
+    1 & 688256 & 寒武纪 & 电子元器件 & 0.033190 & 1375.00 & 556.32\% \\
+    2 & 300502 & 新易盛 & 通信 & 0.031782 & 344.31 & 390.40\% \\
+    3 & 688041 & 海光信息 & 电子元器件 & 0.030032 & 229.33 & 202.11\% \\
+    4 & 300308 & 中际旭创 & 通信 & 0.028815 & 473.01 & 324.84\% \\
+    5 & 300394 & 天孚通信 & 通信 & 0.027843 & 158.01 & 202.96\% \\
+    6 & 603986 & 兆易创新 & 电子元器件 & 0.025606 & 220.00 & 235.95\% \\
+    7 & 688008 & 澜起科技 & 电子元器件 & 0.025185 & 136.30 & 178.94\% \\
+    8 & 688981 & 中芯国际 & 电子元器件 & 0.025069 & 124.18 & 184.03\% \\
+    9 & 600183 & 生益科技 & 电子元器件 & 0.024096 & 64.30 & 298.95\% \\
+    10 & 688012 & 中微公司 & 电子元器件 & 0.023889 & 279.36 & 124.76\% \\
+    \midrule
+    \multicolumn{7}{c}{\textbf{最小Lambda值}}\\
+    \midrule
+    1 & 600332 & 白云山 & 医药 & 0.004858 & 26.36 & 9.49\% \\
+    2 & 600009 & 上海机场 & 交通运输 & 0.004936 & 32.29 & 6.59\% \\
+    3 & 601006 & 大秦铁路 & 交通运输 & 0.004980 & 5.73 & 0.96\% \\
+    4 & 600905 & 三峡能源 & 电力及公用事业 & 0.005623 & 4.25 & 6.08\% \\
+    5 & 600025 & 华能水电 & 电力及公用事业 & 0.005626 & 9.84 & -2.62\% \\
+    6 & 601186 & 中国铁建 & 建筑 & 0.005712 & 7.95 & 18.66\% \\
+    7 & 601169 & 北京银行 & 银行 & 0.005760 & 5.59 & 18.75\% \\
+    8 & 600018 & 上港集团 & 交通运输 & 0.005817 & 5.58 & 2.52\% \\
+    9 & 600028 & 中国石化 & 石油石化 & 0.005922 & 5.47 & -9.67\% \\
+    10 & 600436 & 片仔癀 & 医药 & 0.006150 & 178.13 & -7.44\% \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+Kyle1985\_Lambda\_V1 因子选股结果完美验证了价格冲击指标的有效性。最大 $\lambda$ 值股票平均涨幅达 289.06\%，显著高于最小 $\lambda$ 值股票的 3.90\%。这一结果的核心在于交易逻辑：硬科技行业（电子元器件 7 支、通信 3 支）由于技术门槛高、信息不对称严重，任何大额订单都会被视为"知情交易"的信号，市场参与者会立即调整预期，导致价格剧烈波动；而传统行业（交通运输 3 支、电力及公用事业 2 支）业务模式透明，大额订单通常被解读为"流动性交易"，价格不会对此作出剧烈反应。这种差异反映了 $\lambda$ 作为信息风险定价指标的本质：高 $\lambda$ 值意味着市场对订单流的信息含量高度敏感，低 $\lambda$ 值则意味着信息透明度高，交易冲击成本低。从做市商的角度讲，对于时常有重要消息和政策面冲击，市场存在较大分歧，内幕交易者相对活跃的硬科技股票，$\lambda$ 值高反映了其承担的逆向选择风险较大，因此要求更高的风险补偿，做市商要么要求更高的买卖价差来弥补可能的损失，要么直接退出市场，导致流动性下降。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Aldridge\_Lambda\_OLS\_LR 最大/最小 10 支股票选择结果}
+  \label{tab:aldridge-lr-selection}
+  \resizebox{\textwidth}{!}{
+  \begin{tabular}{lcccccc}
+    \toprule
+    \textbf{排名} & \textbf{股票代码} & \textbf{股票名称} & \textbf{行业} & \textbf{平均Lambda值} & \textbf{期末价格(元)} & \textbf{涨幅}\\
+    \midrule
+    \multicolumn{7}{c}{\textbf{最大Lambda值}}\\
+    \midrule
+    1 & 300059 & 东方财富 & 非银行金融 & 0.005162 & 25.50 & 139.92\% \\
+    2 & 002600 & 领益智造 & 电子元器件 & 0.004574 & 15.61 & 153.53\% \\
+    3 & 002050 & 三花智控 & 家电 & 0.003765 & 49.93 & 185.96\% \\
+    4 & 000617 & 中油资本 & 非银行金融 & 0.003700 & 10.47 & 109.17\% \\
+    5 & 601360 & 三六零 & 计算机 & 0.003578 & 11.97 & 75.25\% \\
+    6 & 002241 & 歌尔股份 & 电子元器件 & 0.003455 & 32.69 & 81.48\% \\
+    7 & 000938 & 紫光股份 & 计算机 & 0.003400 & 27.08 & 45.27\% \\
+    8 & 601138 & 工业富联 & 计算机 & 0.003384 & 72.00 & 286.38\% \\
+    9 & 000977 & 浪潮信息 & 计算机 & 0.003301 & 65.23 & 106.70\% \\
+    10 & 600111 & 北方稀土 & 有色金属 & 0.003238 & 50.81 & 206.53\% \\
+    \midrule
+    \multicolumn{7}{c}{\textbf{最小Lambda值}}\\
+    \midrule
+    1 & 688506 & 百利天恒 & 医药 & -0.000900 & 372.98 & 130.12\% \\
+    2 & 688047 & 龙芯中科 & 电子元器件 & -0.000791 & 137.93 & 54.98\% \\
+    3 & 688271 & 联影医疗 & 医药 & -0.000463 & 139.92 & 49.35\% \\
+    4 & 688082 & 盛美上海 & 电子元器件 & -0.000407 & 177.49 & 120.21\% \\
+    5 & 688169 & 石头科技 & 机械 & -0.000269 & 163.40 & -2.97\% \\
+    6 & 688111 & 金山办公 & 计算机 & -0.000249 & 358.99 & 94.11\% \\
+    7 & 605499 & 东鹏饮料 & 食品饮料 & -0.000144 & 280.00 & 64.52\% \\
+    8 & 000596 & 古井贡酒 & 食品饮料 & -0.000096 & 161.00 & 16.31\% \\
+    9 & 301269 & 华大九天 & 计算机 & 0.000057 & 121.11 & 64.36\% \\
+    10 & 603296 & 华勤技术 & 电子元器件 & 0.000076 & 101.62 & 125.65\% \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+Aldridge\_Lambda\_OLS\_LR 因子选股表现相对欠佳，最大 $\lambda$ 值股票平均涨幅 139.38\%，最小 $\lambda$ 组平均涨幅 83.18\%，差值为 56.20\%。同时，行业分布变得"模糊"起来——最大 $\lambda$ 组中既有非银行金融、电子元器件，也有计算机；最小 $\lambda$ 组中同样出现了电子元器件，甚至还有医药和食品饮料。这种相互重叠的行业分野反映了基于挂单数据的 $\lambda$ 因子在识别流动性特征方面的局限性，毕竟挂单可以伪装，而成交更能反映市场的真实意愿。故而其精度低于基于真实成交数据的计算方法。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Aldridge\_Lambda\_OLS\_Trade 最大/最小 10 支股票选择结果}
+  \label{tab:aldridge-trade-selection}
+  \resizebox{\textwidth}{!}{
+  \begin{tabular}{lcccccc}
+    \toprule
+    \textbf{排名} & \textbf{股票代码} & \textbf{股票名称} & \textbf{行业} & \textbf{平均Lambda值} & \textbf{期末价格(元)} & \textbf{涨幅}\\
+    \midrule
+    \multicolumn{7}{c}{\textbf{最大Lambda值}}\\
+    \midrule
+    1 & 300502 & 新易盛 & 通信 & 0.014973 & 344.31 & 390.40\% \\
+    2 & 300308 & 中际旭创 & 通信 & 0.013946 & 473.01 & 324.84\% \\
+    3 & 688256 & 寒武纪 & 电子元器件 & 0.013886 & 1375.00 & 556.32\% \\
+    4 & 300394 & 天孚通信 & 通信 & 0.013316 & 158.01 & 202.96\% \\
+    5 & 300033 & 同花顺 & 计算机 & 0.011699 & 363.26 & 257.77\% \\
+    6 & 300418 & 昆仑万维 & 传媒 & 0.011472 & 46.07 & 70.44\% \\
+    7 & 688041 & 海光信息 & 电子元器件 & 0.011405 & 229.33 & 202.11\% \\
+    8 & 688008 & 澜起科技 & 电子元器件 & 0.010971 & 136.30 & 178.94\% \\
+    9 & 301236 & 软通动力 & 计算机 & 0.010935 & 53.21 & 55.88\% \\
+    10 & 300442 & 润泽科技 & 计算机 & 0.010756 & 50.53 & 121.32\% \\
+    \midrule
+    \multicolumn{7}{c}{\textbf{最小Lambda值}}\\
+    \midrule
+    1 & 600905 & 三峡能源 & 电力及公用事业 & 0.001521 & 4.25 & 6.08\% \\
+    2 & 601006 & 大秦铁路 & 交通运输 & 0.001725 & 5.73 & 0.96\% \\
+    3 & 601916 & 浙商银行 & 银行 & 0.001845 & 2.99 & 24.90\% \\
+    4 & 601868 & 中国能建 & 建筑 & 0.001951 & 2.41 & 18.89\% \\
+    5 & 600018 & 上港集团 & 交通运输 & 0.002032 & 5.58 & 2.52\% \\
+    6 & 600332 & 白云山 & 医药 & 0.002147 & 26.36 & 9.49\% \\
+    7 & 600028 & 中国石化 & 石油石化 & 0.002162 & 5.47 & -9.67\% \\
+    8 & 000800 & 一汽解放 & 汽车 & 0.002279 & 7.18 & -10.72\% \\
+    9 & 601818 & 光大银行 & 银行 & 0.002297 & 3.34 & 14.53\% \\
+    10 & 600009 & 上海机场 & 交通运输 & 0.002298 & 32.29 & 6.59\% \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+Aldridge\_Lambda\_OLS\_Trade 因子选股结果与 Kyle1985\_Lambda\_V1 高度一致，最大 $\lambda$ 值股票平均涨幅 285.58\%，最小 $\lambda$ 组平均涨幅 6.75\%，OLS\_Trade 和 Kyle 选股结果高度重合，底层逻辑是相同的。科技板块（通信、电子元器件、计算机合计占 90\%）与传统行业（交通运输、银行、电力及公用事业）的区分清晰，再次验证了基于真实成交数据的 $\lambda$ 因子在识别信息不对称和价格冲击成本方面的有效性。高 $\lambda$ 值股票由于知情交易者活跃，订单流被解读为信息信号，价格反应剧烈；低 $\lambda$ 值股票信息透明，大额交易被视为噪音，价格相对稳定。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Aldridge\_Lambda\_OLS\_LR\_Classic 最大/最小 10 支股票选择结果}
+  \label{tab:aldridge-lr-classic-selection}
+  \resizebox{\textwidth}{!}{
+  \begin{tabular}{lcccccc}
+    \toprule
+    \textbf{排名} & \textbf{股票代码} & \textbf{股票名称} & \textbf{行业} & \textbf{平均Lambda值} & \textbf{期末价格(元)} & \textbf{涨幅}\\
+    \midrule
+    \multicolumn{7}{c}{\textbf{最大Lambda值}}\\
+    \midrule
+    1 & 688506 & 百利天恒 & 医药 & 0.001863 & 372.98 & 130.12\% \\
+    2 & 688396 & 华润微 & 电子元器件 & 0.001498 & 50.74 & 48.08\% \\
+    3 & 688082 & 盛美上海 & 电子元器件 & 0.001473 & 177.49 & 120.21\% \\
+    4 & 688047 & 龙芯中科 & 电子元器件 & 0.001429 & 137.93 & 54.98\% \\
+    5 & 688126 & 沪硅产业 & 电子元器件 & 0.001341 & 22.86 & 68.71\% \\
+    6 & 601059 & 信达证券 & 非银行金融 & 0.001303 & 19.11 & 53.72\% \\
+    7 & 600010 & 包钢股份 & 钢铁 & 0.001252 & 2.54 & 81.63\% \\
+    8 & 601136 & 首创证券 & 非银行金融 & 0.001249 & 20.80 & 20.44\% \\
+    9 & 688256 & 寒武纪 & 电子元器件 & 0.001170 & 1375.00 & 556.32\% \\
+    10 & 601881 & 中国银河 & 非银行金融 & 0.001109 & 17.45 & 59.88\% \\
+    \midrule
+    \multicolumn{7}{c}{\textbf{最小Lambda值}}\\
+    \midrule
+    1 & 601127 & 赛力斯 & 汽车 & -0.001909 & 155.19 & 107.15\% \\
+    2 & 601138 & 工业富联 & 计算机 & -0.001525 & 72.00 & 286.38\% \\
+    3 & 603986 & 兆易创新 & 电子元器件 & -0.001334 & 220.00 & 235.95\% \\
+    4 & 603019 & 中科曙光 & 计算机 & -0.001218 & 106.45 & 194.52\% \\
+    5 & 688981 & 中芯国际 & 电子元器件 & -0.000990 & 124.18 & 184.03\% \\
+    6 & 300308 & 中际旭创 & 通信 & -0.000925 & 473.01 & 324.84\% \\
+    7 & 002463 & 沪电股份 & 电子元器件 & -0.000782 & 70.96 & 122.57\% \\
+    8 & 300502 & 新易盛 & 通信 & -0.000627 & 344.31 & 390.40\% \\
+    9 & 302132 & 中航成飞 & 国防军工 & -0.000603 & 84.75 & 112.41\% \\
+    10 & 002475 & 立讯精密 & 电子元器件 & -0.000538 & 63.00 & 75.20\% \\
+    \bottomrule
+  \end{tabular}}%
+\end{table}
+
+Aldridge\_Lambda\_OLS\_LR\_Classic 因子选股结果呈现出与理论预期相反的特征：最大$\lambda$值股票平均涨幅为195.32\%，而最小$\lambda$值股票平均涨幅高达231.44\%，形成了显著的反转效应。行业分布上，最大$\lambda$组集中于电子元器件（5支）和非银行金融（3支），最小$\lambda$组则以电子元器件（4支）、通信（2支）和计算机（2支）为主。这种反常现象源于 Lee-Ready 规则在 A 股市场中的适用性问题：涨跌停板制度、T+1 交易规则和集合竞价机制导致买卖方向判断频繁出错，将机构的大额买单误判为卖单，将散户的小额跟风单误判为信息性交易，从而产生了系统性偏差。
+
+选股结果分析显示，不同 lambda 因子的选股能力存在显著差异。基于真实逐笔成交的 Aldridge\_Lambda\_OLS\_Trade 因子选股表现最为突出，其选择的最大 lambda 值股票平均涨幅达到 285.58\%，而最小 lambda 值股票平均涨幅仅为 6.75\%，差值达到 278.83\%。理论型 Kyle1985\_Lambda\_V1 因子的选股表现也较为优异，最大 lambda 值股票平均涨幅为 289.06\%，是最小 lambda 值股票平均涨幅(3.90\%)的 74 倍。值得注意的是，Aldridge\_Lambda\_OLS\_LR 和 Aldridge\_Lambda\_OLS\_LR\_Classic 最小的一组存在大量负值，这是不符合经济学逻辑的，根源在于计算方法的缺陷，所以选股混乱也在情理之中。表现最好的另外两个因子值最小一组则不存在负值。从这个角度也能解释为什么Aldridge\_Lambda\_OLS\_LR 和 Aldridge\_Lambda\_OLS\_LR\_Classic 表现不好以及为什么 Kyle1985\_Lambda\_V1 和 Aldridge\_Lambda\_OLS\_Trade 是更合理的。
+
+从行业分布来看，最大 lambda 值股票主要集中在电子元器件、通信和计算机等科技行业，而最小 lambda 值股票则主要集中在交通运输、银行、电力及公用事业等传统行业。这一结果表明，信息风险溢价在科技行业中表现更为明显，而传统行业的信息风险相对较低。
+
+\section{因子改进}
+
+针对前述基础模型可能存在的局限性，本研究进一步提出了两种改进方案，旨在提升 $\lambda$ 因子的纯度与稳健性。
+
+\subsection{剔除市场收益率影响的改进模型 (Advanced OLS)}
+
+在基础的 Aldridge OLS 模型中，个股收益率 $R_{i,t}$ 不仅受到自身订单流冲击的影响，还显著受到市场整体走势（Beta 收益）的驱动。若不加控制，在大盘剧烈波动时，$\lambda$ 的估计值可能混入了市场系统性风险的成分，而非纯粹的流动性成本，例如，在2024年9月24日和2025年4月的极端行情中，市场的信息不对称程度大大提高，市场整体的流动性下降，造成lambda飙升，这不利于横截面的稳定分析。为此，我们构建了引入市场收益率作为控制变量的双因子回归模型：
+\begin{equation}
+R_{i,t} = \alpha_i + \lambda^{\text{Adv}}_i \cdot \text{NVOL}^{\text{Trade}}_{i,t} + \beta_i \cdot R_{m,t} + \varepsilon_{i,t}
+\end{equation}
+其中 $R_{m,t}$ 为所有样本股票在 $t$ 时刻的平均收益率。通过分离 $\beta_i \cdot R_{m,t}$ 这一项，$\lambda^{\text{Adv}}_i$ 能够更精准地捕捉由个股特异性订单流引发的价格冲击。
+
+如图~\ref{fig:lambda-advanced-trend}所示，改进后的 \breaktt{Aldridge\_Lambda\_Advanced} 指标在2024年7月至2025年10月期间的中位数和均值走势相对稳定。从代码实现来看，该模型通过回归方程 \texttt{Return = $\alpha$ + $\lambda \times$ NVOL + $\beta \times$ MarketReturn} 同时估计订单流冲击系数 $\lambda$ 和市场敏感度 $\beta$，从而在一定程度上分离了个股特异性价格变化与系统性风险的影响。
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\textwidth]{image/市场整体OLS_trade_advanced走势.png}
+    \caption{剔除市场收益率后的 Aldridge\_Lambda\_Advanced 市场整体走势}
+    \label{fig:lambda-advanced-trend}
+\end{figure}
+
+图~\ref{fig:lambda-advanced-corr}展示了该改进指标与对数市值、对数流通市值和对数成交额的相关性。其表现与未加入市场收益率的模型基本一致。
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\textwidth]{image/OLS_trade_advanced与对数指标的相关性分析.png}
+    \caption{Aldridge\_Lambda\_Advanced 与对数市值等指标的相关性分析}
+    \label{fig:lambda-advanced-corr}
+\end{figure}
+
+从分布特征来看，如图~\ref{fig:lambda-market-all-advanced}所示，\breaktt{Aldridge\_Lambda\_Advanced} 同样呈现出显著的对数正态分布特征：右偏厚尾、大部分数值集中在较低区间。这表明控制市场收益率后，$\lambda$ 指标依然保持了其作为乘性变量的本质统计特性。
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]{image/全市场lambda分布.png}
+    \caption{Aldridge\_Lambda\_Advanced 的全市场分布（对数正态特征）}
+    \label{fig:lambda-market-all-advanced}
+\end{figure}
+
+\subsection{基于平方根法则的非线性模型 (Square Root Law)}
+
+经典的 Kyle 模型假设价格冲击是线性的（$\Delta P \propto Q$），但在微观结构实证中（如 Kyle \& Obizhaeva, 2016），广泛观察到大额订单的冲击呈现“平方根”特征，即边际冲击随订单规模增加而递减（Concave）。线性模型往往会高估大单的冲击，或受极端值影响过大。为此，我们引入平方根冲击模型：
+\begin{equation}
+R_{i,t} = \alpha_i + \lambda^{\text{Sqr}}_i \cdot \text{sign}(\text{NVOL}_{i,t}) \sqrt{|\text{NVOL}_{i,t}|} + \varepsilon_{i,t}
+\end{equation}
+其中 $\text{sign}(\text{NVOL}_{i,t})$ 保留订单流的方向信息，而 $\sqrt{|\text{NVOL}_{i,t}|}$ 对订单流强度进行非线性变换。
+
+图~\ref{fig:lambda-sqr-trend}展示了基于平方根法则估计的 \breaktt{Aldridge\_Lambda\_SquareRoot} 指标走势。
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\textwidth]{image/市场整体OLS_trade_sqr走势.png}
+    \caption{基于平方根法则的 Aldridge\_Lambda\_SquareRoot 市场整体走势}
+    \label{fig:lambda-sqr-trend}
+\end{figure}
+
+图~\ref{fig:lambda-sqr-corr}进一步展示了该指标与对数市值等特征的相关性。
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\textwidth]{image/OLS_trade_sqr与对数指标的相关性分析.png}
+    \caption{Aldridge\_Lambda\_SquareRoot 与对数市值等指标的相关性分析}
+    \label{fig:lambda-sqr-corr}
+\end{figure}
+
+尽管对订单流进行了非线性变换，从分布特征来看，如图~\ref{fig:lambda-market-all-sqr}所示，\breaktt{Aldridge\_Lambda\_SquareRoot} 依然保持了对数正态分布的统计特性。这一结果表明，$\lambda$ 作为价格冲击系数，其乘性级联的本质不会因估计方法的改变而消失，即便在平方根变换下，由于回归系数本身仍是正态变量的商，其分布依然趋向对数正态形态。
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]{image/全市场lambda分布.png}
+    \caption{Aldridge\_Lambda\_SquareRoot 的全市场分布（对数正态特征）}
+    \label{fig:lambda-market-all-sqr}
+\end{figure}
+
+\section{总结与反思}
+
+本文以 Kyle (1985) 的市场微观结构理论为基础，结合中国 A 股市场的高频交易数据，围绕 Kyle's $\lambda$（价格冲击与市场深度的核心度量）开展了系统性的构建、比较与改进工作。研究从理论含义出发，讨论不同“订单流”定义下的估计路径，并进一步从分布特征、时序行为与经济含义等维度对指标进行检验，以回答“$\lambda$ 在中国市场的可用性如何”以及“如何获得更稳健的 $\lambda$ 度量”这两类问题。
+
+\subsection{研究总结}
+
+本文首先回到 Kyle 模型中 $\lambda$ 的理论含义，并在中国市场数据条件下实现了多种估计思路：既包括从波动与交易强度关系出发的理论型刻画，也包括以回归方式从不同口径的“订单流”中提取价格冲击系数的做法。通过并行构建多类指标，本文的核心贡献之一是把“订单流如何定义”这一看似技术性的选择，提升为影响指标可解释性与稳健性的关键问题。
+
+从统计特征与横截面对比来看，较为稳健的 $\lambda$ 度量通常呈现出右偏、厚尾等非正态特征，并在对数尺度下更接近稳定形态。这与 $\lambda$ 由多种乘性因素共同作用的直觉相一致。就时序行为而言，$\lambda$ 具有一定的共振性：在市场整体不确定性上升、信息冲击加剧的阶段，不同股票的流动性风险往往同时抬升，反映出信息不对称与流动性紧张具有系统性成分。
+
+在经济含义层面，本文的结果更倾向于支持“信息风险溢价/流动性溢价”的方向性判断：当价格冲击成本更高、交易冲击更显著时，资产的预期回报可能需要更高补偿。但需要强调的是，这类预测关系对模型设定、样本区间与控制变量较为敏感，更适合作为经济机制的佐证，而非可直接迁移、稳定可复现的交易信号。
+
+围绕指标改进，本文讨论并实现了两类思路：其一是在回归框架中控制市场层面的共同成分，以尽量提取更偏“特质性”的流动性冲击；其二是引入非线性冲击函数的刻画，以更贴近大额订单边际冲击递减的微观机制。总体而言，改进方向并非追求复杂度本身，而是更清晰地区分系统性与个体性因素，并提升指标在不同市场状态下的解释一致性。
+
+\subsection{反思与展望}
+
+本文的一个重要经验是：在中国市场语境下，$\lambda$ 的有效性很大程度上取决于对交易过程的刻画是否贴近真实成交机制。相较于仅依赖挂单快照的度量，基于成交序列构造的订单流在解释价格冲击方面往往更直观、更少受到“流动性供给/撤单行为”等微观噪声的干扰。与此同时，基于经验规则的成交方向判别在本土制度约束与微观结构差异下可能产生偏差，这提示后续研究需要更谨慎地处理交易方向识别与数据清洗，尽量依托更细粒度的数据口径与更稳健的标注方式。
+
+研究亦存在若干局限。第一，本文使用的回归与函数形式仍属于对复杂交易博弈的简化表达，尚难完整刻画订单簿动态、信息到达过程与策略互动。第二，实证结果对样本窗口与市场状态可能敏感，不同阶段的波动水平、交易制度环境与参与者结构变化，都可能影响 $\lambda$ 的统计性质与经济含义。第三，本文主要在相对聚合的时间尺度上开展分析，对更高频的微观状态切换与冲击传播机制仍缺乏细致刻画。
+
+未来工作可沿两条主线推进：其一，在更细粒度数据与更严格的识别假设下，构建更“结构化”的价格冲击度量，例如显式区分系统性流动性压力与个股特质性冲击，并刻画不同市场状态下冲击函数的非对称性；其二，在方法上引入能够直接处理序列与非线性关系的模型，对订单流序列与价格变动之间的映射进行更充分的学习与验证，同时更重视稳健性检验与可复现性报告。
+
+总体而言，Kyle's $\lambda$ 仍是理解价格形成与流动性风险的重要工具。只要在指标构造时严格对齐“订单流”的定义、充分考虑本土市场微观结构差异，并对结果的稳健性保持审慎，$\lambda$ 既能作为流动性状态的描述性刻画，也能为信息风险溢价的机制讨论提供有价值的实证支撑。
+
+% 参考文献（APA 7 格式，按规范排序）
+\begin{thebibliography}{99}
+	% A开头作者：Ajinkya → Andersen → Amihud（按姓氏字母顺序）
+	\bibitem{ajinkya1989} \label{ref:ajinkya1989}
+	Ajinkya, B. B., \& Jain, P. C. (1989). The behavior of daily stock market trading volume. \textit{Journal of Accounting and Economics}, 11(4), 331–359. \url{https://doi.org/10.1016/0165-4101(89)90018-9}
+
+	\bibitem{andersen2001} \label{ref:andersen2001}
+	Andersen, T. G., Bollerslev, T., Diebold, F. X., \& Ebens, H. (2001). The distribution of realized stock return volatility. \textit{Journal of Financial Economics}, 61(1), 43–76. \url{https://doi.org/10.1016/S0304-405X(01)00055-1}
+
+	\bibitem{andersen2003} \label{ref:andersen2003}
+	Andersen, T. G., Bollerslev, T., Diebold, F. X., \& Labys, P. (2003). Modeling and forecasting realized volatility. \textit{Econometrica}, 71(2), 579–625. \url{https://doi.org/10.1111/1468-0262.00418}
+
+	\bibitem{amihudmendelson1986} \label{ref:amihudmendelson1986}
+	Amihud, Y., \& Mendelson, H. (1986). Liquidity and stock returns. \textit{Financial Analysts Journal}. \url{https://doi.org/10.2469/faj.v42.n3.43}
+
+	\bibitem{amihud2002} \label{ref:amihud2002}
+	Amihud, Y. (2002). Illiquidity and stock returns: Cross-section and time-series effects. \textit{Journal of Financial Markets}, 5(1), 31–56. \url{https://doi.org/10.1016/S1386-4181(01)00024-6}
+
+	% A→B：Aldridge → Barardehi（按姓氏字母顺序）
+	\bibitem{aldridge2013} \label{ref:aldridge2013}
+	Aldridge, I. (2013). Automated market making—Naïve inventory models. In High-frequency trading: A practical guide to algorithmic strategies and trading systems (pp. 175–176). John Wiley \& Sons.
+
+	\bibitem{barardehi2019} \label{ref:barardehi2019}
+	Barardehi, Y. H., Bernhardt, D., \& Davies, R. J. (2019). Trade-time measures of liquidity. \textit{The Review of Financial Studies}, 32(1), 126–179. \url{https://doi.org/10.1093/rfs/hhy012}
+
+	% B→C：Brennan → Chordia → China International Capital Corporation（团体作者按名称首字母）
+	\bibitem{brennansubrahmanyam1996} \label{ref:brennansubrahmanyam1996}
+	Brennan, M. J., \& Subrahmanyam, A. (1996). Market microstructure and asset pricing: On the compensation for illiquidity in stock returns. \textit{Journal of Financial Economics}, 41(3), 441–464. \url{https://doi.org/10.1016/0304-405X(95)00870-K}
+
+	\bibitem{chordia2002} \label{ref:chordia2002}
+	Chordia, T., Roll, R., \& Subrahmanyam, A. (2002). Order imbalance, liquidity, and market returns. \textit{Journal of Financial Economics}, 65(1), 111–130. \url{https://doi.org/10.1016/S0304-405X(02)00136-8}
+
+	\bibitem{cicc2024} \label{ref:cicc2024}
+	China International Capital Corporation (CICC) Quantitative \& ESG Team. (2024, January 17). \textit{Zhongjin | Lianghua Duoyinzi Xilie (12): Gaopin Yinzi Shouce} [CICC | Quantitative Multi-Factor Series (12): High-Frequency Factor Handbook] [Webpage]. Retrieved from \url{https://www.haotouxt.com/article/7911}
+
+	% C→D：Cont → Dufour（按姓氏字母顺序）
+	\bibitem{contkukanovstoikov2014} \label{ref:contkukanovstoikov2014}
+	Cont, R., Kukanov, A., \& Stoikov, S. (2014). The price impact of order book events. \textit{Journal of Financial Econometrics}, 12(1), 47–88. \url{https://doi.org/10.1093/jjfinec/nbt003}
+
+	\bibitem{dufourengle2000} \label{ref:dufourengle2000}
+	Dufour, A., \& Engle, R. F. (2000). Time and the price impact of a trade. \textit{The Journal of Finance}, 55(6), 2467–2498. \url{https://doi.org/10.1111/0022-1082.00297}
+
+	% D→E：Easley（按姓氏字母顺序）
+	\bibitem{easleyohara1987} \label{ref:easleyohara1987}
+	Easley, D., \& O’Hara, M. (1987). Price, trade size, and information in securities markets. \textit{Journal of Financial Economics}, 19(1), 69–90. \url{https://doi.org/10.1016/0304-405X(87)90029-8}
+
+	% E→G：Gabaix → Glosten（按姓氏字母顺序）
+	\bibitem{gabaixkoijen2021} \label{ref:gabaixkoijen2021}
+	Gabaix, X., \& Koijen, R. S. J. (2021). In search of the origins of financial fluctuations: The inelastic markets hypothesis (Working Paper No. 28967). National Bureau of Economic Research. \url{https://doi.org/10.3386/w28967}
+
+	\bibitem{goyenko2009} \label{ref:goyenko2009}
+	Goyenko, R. Y., Holden, C. W., \& Trzcinka, C. A. (2009). Do liquidity measures measure liquidity? \textit{Journal of Financial Economics}, 92(2), 153–181. \url{https://doi.org/10.1016/j.jfineco.2008.06.002}
+
+	% 同作者Glosten：按年份排序（1985→1988→1989）
+	\bibitem{glostenmilgrom1985} \label{ref:glostenmilgrom1985}
+	Glosten, L. R., \& Milgrom, P. R. (1985). Bid, ask and transaction prices in a specialist market with heterogeneously informed traders. \textit{Journal of Financial Economics}, 14(1), 71–100. \url{https://doi.org/10.1016/0304-405X(85)90044-3}
+
+	\bibitem{glostenharris1988} \label{ref:glostenharris1988}
+	Glosten, L. R., \& Harris, L. E. (1988). Estimating the components of the bid/ask spread. \textit{Journal of Financial Economics}, 21(1), 123–142. \url{https://doi.org/10.1016/0304-405X(88)90034-7}
+
+	\bibitem{glosten1989} \label{ref:glosten1989}
+	Glosten, L. R. (1989). Insider trading, liquidity, and the role of the monopolist specialist. \textit{The Journal of Business}, 62(2), 211–235.
+
+	% G→H：Hasbrouck → Ho → Holthausen（按姓氏字母顺序）
+	\bibitem{hasbrouck1991} \label{ref:hasbrouck1991}
+	Hasbrouck, J. (1991). Measuring the information content of stock trades. \textit{The Journal of Finance}, 46(1), 179–207. \url{https://doi.org/10.1111/j.1540-6261.1991.tb03749.x}
+
+	\bibitem{hasbrouck2009} \label{ref:hasbrouck2009}
+	Hasbrouck, J. (2009). Trading costs and returns for U.S. equities: Estimating effective costs from daily data. \textit{The Journal of Finance}, 64(3), 1445–1477. \url{https://doi.org/10.1111/j.1540-6261.2009.01469.x}
+
+	\bibitem{hollandstoll1983} \label{ref:hollandstoll1983}
+	Ho, T. S. Y., \& Stoll, H. R. (1983). The dynamics of dealer markets under competition. \textit{The Journal of Finance}, 38(4), 1053–1074. \url{https://doi.org/10.1111/j.1540-6261.1983.tb02282.x}
+
+	\bibitem{holthausen1987} \label{ref:holthausen1987}
+	Holthausen, R. W., Leftwich, R. W., \& Mayers, D. (1987). The effect of large block transactions on security prices: A cross-sectional analysis. \textit{Journal of Financial Economics}, 19(2), 237–267. \url{https://doi.org/10.1016/0304-405X(87)90004-3}
+
+	% H→K：Kempf → Kyle（按姓氏字母顺序）
+	\bibitem{kempfkorn1999} \label{ref:kempfkorn1999}
+	Kempf, A., \& Korn, O. (1999). Market depth and order size. \textit{Journal of Financial Markets}, 2(1), 29–48. \url{https://doi.org/10.1016/S1386-4181(98)00007-X}
+
+	% 同作者Kyle：按年份排序（1985→2016）
+	\bibitem{kyle1985} \label{ref:kyle1985}
+	Kyle, A. S. (1985). Continuous auctions and insider trading. \textit{Econometrica}, 53(6), 1315–1335. \url{https://doi.org/10.2307/1913210}
+
+	\bibitem{kyleobizhaeva2016} \label{ref:kyleobizhaeva2016}
+	Kyle, A. S., \& Obizhaeva, A. A. (2016). Market microstructure invariance: Empirical hypotheses. \textit{Econometrica}, 84(4), 1345–1404. \url{https://doi.org/10.3982/ECTA10486}
+
+	% K→L：Lee（按姓氏字母顺序）
+	\bibitem{leeready1991} \label{ref:leeready1991}
+	Lee, C. M. C., \& Ready, M. J. (1991). Inferring Trade Direction from Intraday Data. \textit{The Journal of Finance}, 46(2), 733–746. \url{https://doi.org/10.1111/j.1540-6261.1991.tb02683.x}
+
+	% L→M：Madhavan → Makarov（按姓氏字母顺序）
+	\bibitem{madhavan1997} \label{ref:madhavan1997}
+	Madhavan, A., Richardson, M., \& Roomans, M. (1997). Why Do Security Prices Change? A Transaction-Level Analysis of NYSE Stocks. \textit{The Review of Financial Studies}, 10(4), 1035–1064. \url{https://doi.org/10.1093/rfs/10.4.1035}
+
+	\bibitem{makarovschoar2020} \label{ref:makarovschoar2020}
+	Makarov, I., \& Schoar, A. (2020). Trading and arbitrage in cryptocurrency markets. \textit{Journal of Financial Economics}, 135(2), 293–319. \url{https://doi.org/10.1016/j.jfineco.2019.07.001}
+
+	% M→W：Wen（广发证券，按第一作者姓氏字母顺序）
+	\bibitem{guangfa2021} \label{ref:guangfa2021}
+	Wen, Q. J., An, N. N., \& Luo, J. (2021). \textit{Gao pin jia liang shu ju de yin zi hua fang fa: Duo yin zi Alpha xi lie bao gao zhi (si shi yi)} [Factorization method of high-frequency price-volume data: Multi-factor Alpha series report (41)] (Financial Engineering Special Report). Guangfa Securities Co., Ltd. Retrieved from Wind Financial Terminal.
+\end{thebibliography}
+
+\end{document}

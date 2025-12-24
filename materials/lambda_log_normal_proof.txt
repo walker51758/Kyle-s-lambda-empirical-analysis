@@ -1,0 +1,148 @@
+Proof of Log-Normal Distribution for Kyle’s λ
+December 8, 2025
+
+1
+
+Introduction
+
+In the seminal model of Kyle (1985), the price impact coeﬀicient λ is derived from the market maker’s
+inference problem in the presence of informed trading and noise trading. The static single-period equilibrium gives:
+√
+Σ0
+λ=
+,
+σu2
+where:
+• Σ0 is the prior variance of the asset value (or return), representing the volatility of private information.
+• σu2 is the variance of noise trading, representing the volatility of liquidity supply (highly correlated
+with trading volume).
+This note provides a rigorous proof that, cross-sectionally, λ follows a log-normal distribution, based on
+the distributional properties of Σ0 and σu2 .
+
+2 Mathematical Preliminaries: Properties of Log-Normal Distribution
+Let X and Y be random variables.
+1. Power law: If X ∼ Log-Normal(µ, σ 2 ), then for any real k, X k ∼ Log-Normal(kµ, k 2 σ 2 ).
+ln(X k ) = k ln X. Since ln X ∼ N (µ, σ 2 ), k ln X ∼ N (kµ, k 2 σ 2 ).
+2. Quotient: If X ∼ Log-Normal(µx , σx2 ) and Y ∼ Log-Normal(µy , σy2 ), then X/Y ∼ Log-Normal(µx −
+µy , σx2 + σy2 − 2ρσx σy ), where ρ is the correlation between ln X and ln Y . ln(X/Y ) = ln X − ln Y .
+The difference of two normal variables is normal.
+
+3 Distribution of the Numerator: Σ0
+Σ0 is the variance of asset returns (squared volatility).
+
+3.1 Empirical Fact
+A well-established empirical fact in financial econometrics (Andersen, Bollerslev, Diebold & Ebens, 2001)
+is that realized volatility (and hence its square, variance) is log-normally distributed, both in time
+series and cross-sectionally.
+
+3.2 Theoretical Foundation: Multiplicative Cascade Model
+Information arrival is not uniform but cascades multiplicatively across different time scales and information layers:
+2
+Σ0 ≈ σbase
+· M 1 · M2 · · · · · Mn ,
+
+1
+
+where each Mi is a positive random multiplier (e.g., macro news × industry news × firm-specific news).
+By the multiplicative central limit theorem, the product of many independent positive random
+variables converges to a log-normal distribution. Thus,
+Σ0 ∼ Log-Normal(µv , ωv2 ).
+
+4 Distribution of the Denominator: σu2
+σu2 is the variance of noise trading, which is proportional to the square of trading volume.
+
+4.1
+
+Empirical Fact
+
+Trading volume (and thus its variance) spans many orders of magnitude cross-sectionally and exhibits a
+pronounced log-normal shape (Ajaz & Fluke, 2004).
+
+4.2
+
+Theoretical Foundation: Heterogeneous Agent Model
+
+Noise trading volume arises from the aggregation of decisions by numerous heterogeneous agents:
+Volume ∝ (Number of Investors) × (Average Wealth) × (Turnover Rate).
+Each of these factors is right-skewed and non-negative, and their product tends to a log-normal distribution. Consequently,
+σu2 ∼ Log-Normal(µu , ωu2 ).
+
+5 Synthesis: Distribution of λ
+Starting from Kyle’s formula:
+
+√
+
+(
+
+Σ0
+=
+σu2
+
+ln λ =
+
+)
+1(
+ln Σ0 − ln σu2 .
+2
+
+Take natural logarithms:
+
+Σ0
+σu2
+
+)1/2
+
+λ=
+
+.
+
+Let X = ln Σ0 ∼ N (µv , ωv2 ) and Y = ln σu2 ∼ N (µu , ωu2 ), with correlation ρ = Corr(X, Y ). Then,
+ln λ =
+
+1
+1
+X − Y.
+2
+2
+
+Since a linear combination of normal variables is normal,
+(
+)
+µv − µu ωv2 + ωu2 − 2ρωv ωu
+ln λ ∼ N
+,
+.
+2
+4
+Therefore, by definition,
+(
+λ ∼ Log-Normal
+
+6
+
+µv − µu ωv2 + ωu2 − 2ρωv ωu
+,
+2
+4
+
+)
+.
+
+Economic Interpretation and Conclusion
+
+The log-normality of λ stems from the fundamental multiplicative nature of both information diffusion
+and liquidity provision:
+• Information side (Σ0 ): Information propagates multiplicatively (cascade effect), leading to lognormal volatility.
+• Liquidity side (σu2 ): Trading volume results from multiplicative factors (investor base, wealth,
+turnover), leading to log-normal volume.
+2
+
+• Ratio (λ): The geometric mean of two log-normal variables, after a square-root transformation,
+remains log-normal.
+This proof provides a theoretical foundation for the empirical observation that price impact coeﬀicients
+are log-normally distributed across assets. It underscores the deep structural connection between market
+microstructure theory and the statistical properties of financial variables.
+
+3
+
+

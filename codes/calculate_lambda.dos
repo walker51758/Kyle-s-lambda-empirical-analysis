@@ -1,0 +1,2618 @@
+/**
+ * ===================================================================================================
+ * 脚本名称: lamda.dos
+ * 学号: 2300017412
+ * 
+ * 功能说明: 基于高频数据计算 Kyle's λ (流动性指标) - 四种方法对比
+ *          支持单日计算和多日批量计算
+ * 
+ * 【重要说明】所有方法均进行了标准化处理，使不同价格/规模的股票可以公平比较:
+ *   1. 使用收益率(Return)代替价格变化(ΔP) - 消除价格水平影响
+ *   2. 使用标准化订单流(NVOL/Volume)代替原始订单流 - 消除成交量规模影响
+ * 
+ * 【使用方式】
+ *   1. 单日计算: 设置 startDate 和 endDate 为相同日期
+ *      startDate = 2025.07.22
+ *      endDate = 2025.07.22
+ *   
+ *   2. 多日计算: 设置 startDate 和 endDate 为不同日期
+ *      startDate = 2025.07.20
+ *      endDate = 2025.07.25
+ *   
+ *   3. 通用调用:
+ *      runKyleLambdaAnalysis(dbName, snapshotTableName, tradeTableName, startDate, endDate)
+ * 
+ * ===================================================================================================
+ * 【方法一】Kyle (1985) 原始理论版
+ * ===================================================================================================
+ * 理论公式: λ = sqrt(Σ_0 / σ_u^2)
+ * 
+ * 其中:
+ * - Σ_0: 私人信息初始方差 = Var(Return)  【使用收益率方差】
+ *        Return = (收盘价 - 开盘价) / 开盘价
+ * - σ_u^2: 噪声交易瞬时方差
+ *        【重要】使用逐笔成交数据的净订单流 (买单推动-卖单推动) 估计
+ *        净订单流 = 主动买成交量 - 主动卖成交量 (从逐笔成交数据获取)
+ *        噪声交易 Δu_t 通过订单流分解估计:
+ *        总订单流 O_t = Δx_t (内幕交易趋势) + Δu_t (噪声随机成分)
+ *        使用移动平均法分离: Δu_t = O_t - MA(O_t, L)
+ *        σ_u^2 = Var(Δu_t)
+ * 
+ * 估计步骤:
+ * 1. 估计 Σ_0 = Var(Return)  【收益率方差】
+ * 2. 从逐笔成交数据构造净订单流 O_t = (主动买 - 主动卖) / (主动买 + 主动卖)
+ * 3. 移动平均分离内幕交易趋势 Δx_t = MA(O_t, 5)
+ * 4. 计算噪声交易 Δu_t = O_t - Δx_t
+ * 5. 计算 σ_u^2 = Var(Δu_t)
+ * 6. 代入 λ = sqrt(Σ_0 / σ_u^2)
+ * 
+ * 经济含义:
+ * - Σ_0↑ (信息不对称↑) → λ↑ → 流动性↓
+ * - σ_u^2↑ (噪声交易↑) → λ↓ → 流动性↑ (噪声掩护信息交易)
+ * 
+ * ===================================================================================================
+ * 【方法二】Aldridge (2012) OLS 实证版 - 公式 (6) / (7)
+ * ===================================================================================================
+ * 回归模型: Return_t = α + λ × NVOL_Normalized_t + ε_t
+ * 
+ * 其中:
+ * - Return_t: 5分钟收益率 (%)
+ * - NVOL_Normalized_t: 标准化净订单流 (范围: -1 到 1)
+ * - λ: OLS 回归系数，表示标准化订单流不平衡增加1单位时的收益率变化
+ * 
+ * 【三种 NVOL 计算方式】
+ * 方式A【公式(6)】: 挂单量 NVOL (基于 Level-2 快照数据)
+ *        - NVOL = AskVolume1 - BidVolume1 (卖一挂单量 - 买一挂单量)
+ *        - NVOL_Normalized = NVOL / (AskVolume1 + BidVolume1)
+ *        - 经济含义: 卖一挂单多 → 卖方流动性充足 → 买方可轻松吃单 → 价格上涨
+ * 
+ * 方式B【公式(7)】: 成交量 NVOL (基于 mdl_4_24_0 逐笔成交数据)
+ *        - 只有 BuyOrderNO != 0 且 SellOrderNO != 0 才是真实成交
+ *        - 订单号大的是晚到的主动方 (主动去吃对手盘)
+ *        - BuyOrderNO > SellOrderNO → 买单晚到 → 主动买 (S_t^a)
+ *        - SellOrderNO > BuyOrderNO → 卖单晚到 → 主动卖 (S_t^b)
+ *        - NVOL = S_t^a - S_t^b (主动买成交量 - 主动卖成交量)
+ *        - 经济含义: 主动买多 → 买方急切 → 价格上涨
+ * 
+ * 方式C【Lee-Ready (1991)】: 经典规则估计 (基于 Level-2 快照数据)
+ *        - 成交价 > (Bid+Ask)/2 (中点)  → 主动买 (买方吃卖方挂单)
+ *        - 成交价 < (Bid+Ask)/2 (中点)  → 主动卖 (卖方吃买方挂单)
+ *        - 成交价 = 中点 → 使用 Tick Test: 比较与前一笔成交价
+ *        - NVOL = Lee-Ready主动买 - Lee-Ready主动卖
+ *        - 优点: 不需要逐笔成交数据，仅用快照数据即可估计
+ *        - 缺点: 是估计值，精度不如订单号直接判断
+ * 
+ * ===================================================================================================
+ * 
+ * 数据源: 
+ * - dfs://sh_level2_1_tmp / MarketData (上交所 Level-2 快照数据)
+ * - dfs://sh_level2_1_tmp / mdl_4_24_0 (上交所逐笔成交数据)
+ * 频率: 5分钟 K线数据
+ * 
+ * 输出指标:
+ * - Kyle1985_Lambda_V3: Kyle (1985) 理论版 λ
+ * - Kyle1985_Sigma0: 私人信息初始方差 Σ_0
+ * - Kyle1985_SigmaU2: 噪声交易瞬时方差 σ_u^2
+ * - Kyle1985_InfoAsymmetry: 信息不对称程度 sqrt(Σ_0)
+ * - Kyle1985_NoiseIntensity: 噪声交易强度 sqrt(σ_u^2)
+ * - Aldridge_Lambda_OLS_LR: Aldridge (2012) OLS版 λ (挂单量方式)
+ * - Aldridge_Lambda_OLS_Trade: Aldridge (2012) OLS版 λ (逐笔成交, 订单号判断)
+ * - Aldridge_Lambda_OLS_LR_Classic: Aldridge (2012) OLS版 λ (Lee-Ready 经典规则)
+ * 
+ * 参考文献:
+ * [1] Kyle, A.S. (1985). Continuous Auctions and Insider Trading. Econometrica, 53(6), 1315-1335.
+ * [2] Aldridge, I. (2012). High-Frequency Trading: A Practical Guide to Algorithmic Strategies.
+ * [3] Lee, C., Ready, M. (1991). Inferring Trade Direction from Intraday Data. Journal of Finance.
+ * 
+ * 作者: 2300017412
+ * 创建日期: 2025-11-29
+ * 修改日期: 2025-12-01 (修正 NVOL 定义，添加两种计算方式)
+ *           2025-12-02 (移除 Direct 直接计算方法，仅保留 OLS 回归方法)
+ *           2025-12-02 (新增 Lee-Ready 经典规则方法，从快照数据估计主动买卖)
+ *           2025-12-02 (扩展支持多日计算，添加日期区间批量计算功能)
+ * ===================================================================================================
+ */
+
+// ===================================================================================================
+// 第一部分: 交易日获取与沪深300成分股列表
+// 说明: 获取日期区间内的交易日，以及筛选沪市300成分股
+// ===================================================================================================
+
+/**
+ * 函数名: getTradingDays
+ * 功能: 获取给定日期区间内的所有交易日
+ * 
+ * @param dbName 数据库名称
+ * @param tableName 表名称
+ * @param startDate 开始日期
+ * @param endDate 结束日期
+ * @return 交易日列表 (DATE向量)
+ */
+def getTradingDays(dbName, tableName, startDate, endDate){
+    print("\n[函数] getTradingDays: 获取交易日列表...")
+    print("  - 开始日期: " + string(startDate))
+    print("  - 结束日期: " + string(endDate))
+    
+    t = loadTable(dbName, tableName)
+    
+    // 从数据库中获取实际存在数据的交易日
+    tradingDays = exec distinct Date from t 
+                  where Date >= startDate and Date <= endDate
+                  order by Date
+    
+    dayCount = tradingDays.size()
+    print("  - 共找到 " + string(dayCount) + " 个交易日")
+    
+    if (dayCount > 0) {
+        print("  - 第一个交易日: " + string(tradingDays[0]))
+        print("  - 最后一个交易日: " + string(tradingDays[dayCount - 1]))
+    }
+    
+    return tradingDays
+}
+
+
+/**
+ * 函数名: getHS300Stocks
+ * 功能: 获取沪深300成分股列表（支持上交所/深交所/双交易所）
+ * 
+ * 说明: 
+ * - 沪深300包含沪深两市各约150只股票
+ * - 支持三种模式："SH"（沪市），"SZ"（深市），"BOTH"（沪深合并）
+ * - 沪市股票以6开头，深市股票以0/3开头
+ * - 实际应用中可从外部文件或数据库表读取完整成分股列表
+ *
+ * @param dbName 数据库名称
+ * @param tableName 表名称
+ * @param calDate 计算日期
+ * @param exchange 交易所代码："SH"（上交所）, "SZ"（深交所）, "BOTH"（双交易所）
+ * @return 股票代码列表 (SYMBOL向量)
+ */
+def getHS300Stocks(dbName, tableName, calDate, exchange="SH"){
+    if (exchange == "SH") {
+        print("\n[函数] getHS300Stocks: 获取沪深300沪市成分股...")
+    } else if (exchange == "SZ") {
+        print("\n[函数] getHS300Stocks: 获取沪深300深市成分股...")
+    } else {
+        print("\n[函数] getHS300Stocks: 获取沪深300成分股（沪深合并）...")
+    }
+    
+    t = loadTable(dbName, tableName)
+    
+    // 沪深300沪市成分股样本 (代表性股票，以6开头)
+    // 包括: 金融、消费、科技、工业等行业龙头
+    // 实际300成分股中约一半在沪市
+    hs300SH_sample = [
+        "600000","600009","600010","600011","600015","600016","600018","600019","600023","600025","600026","600027","600028","600029","600030","600031","600036","600039","600048","600050","600061","600066","600085","600089","600104","600111","600115","600150","600160","600161","600176","600183","600188","600196","600219","600233","600276","600309","600332","600346","600362","600372","600377","600406","600415","600426","600436","600438","600460","600482","600489","600515","600519","600547","600570","600584","600585","600588","600600","600660","600674","600690","600741","600760","600795","600803","600809","600845","600875","600886","600887","600893","600900","600905","600918","600919","600926","600938","600941","600958","600989","600999","601006","601009","601012","601021","601058","601059","601066","601077","601088","601100","601111","601117","601127","601136","601138","601166","601169","601186","601211","601225","601229","601236","601238","601288","601298","601318","601319","601328","601336","601360","601377","601390","601398","601600","601601","601607","601618","601628","601633","601658","601668","601669","601688","601689","601698","601699","601728","601766","601788","601799","601800","601808","601816","601818","601825","601838","601857","601865","601868","601872","601877","601878","601881","601888","601898","601899","601901","601916","601919","601939","601985","601988","601995","601998","603019","603195","603259","603260","603288","603296","603369","603392","603501","603799","603806","603833","603986","603993","605117","605499","688008","688009","688012","688036","688041","688047","688082","688111","688126","688169","688187","688223","688256","688271","688303","688396","688472","688506","688599","688981"
+    ]
+    
+    // 沪深300深市成分股样本 (代表性股票，以0/3开头)
+    hs300SZ_sample = [
+        "000001","000002","000063","000100","000157","000166","000301","000333","000338","000408","000425","000538","000568","000596","000617","000625","000630","000651","000661","000708","000725","000768","000776","000786","000792","000800","000807","000858","000876","000895","000938","000963","000975","000977","000983","000999","001289","001391","001965","001979","002001","002027","002028","002049","002050","002074","002129","002142","002179","002180","002230","002236","002241","002252","002304","002311","002352","002371","002415","002422","002459","002460","002463","002466","002475","002493","002594","002600","002601","002648","002709","002714","002736","002916","002920","002938","003816","300014","300015","300033","300059","300122","300124","300274","300308","300316","300347","300394","300408","300413","300418","300433","300442","300498","300502","300628","300661","300750","300759","300760","300782","300832","300896","300979","300999","301236","301269","302132"
+    ]
+    
+    // 根据交易所筛选股票代码模式和样本列表
+    sampleList = array(SYMBOL)
+    
+    if (exchange == "SH") {
+        sampleList = hs300SH_sample
+    } else if (exchange == "SZ") {
+        sampleList = hs300SZ_sample
+    } else { // "BOTH"
+        sampleList = hs300SH_sample.join(hs300SZ_sample)
+    }
+    
+    // 从数据库中筛选实际存在的股票（直接用 in 匹配成分股列表）
+    existingStocks = exec distinct SecurityID from t 
+                     where Date = calDate and SecurityID in sampleList
+                     order by SecurityID
+    
+    validStocks = existingStocks
+    
+    // 如果成分股不足，补充数据库中其他活跃股票
+    minCount = iif(exchange == "BOTH", 150, 50)
+    if (validStocks.size() < minCount) {
+        exchangeName = iif(exchange == "SH", "沪市", iif(exchange == "SZ", "深市", "沪深"))
+        print("  [警告] 预设成分股在数据库中不足" + string(minCount) + "只，将补充其他" + exchangeName + "活跃股票")
+        needCount = iif(exchange == "BOTH", 200, 100) - validStocks.size()
+        
+        // 根据交易所选择正确的成交量列名和股票代码模式
+        if (exchange == "SZ") {
+            // 深交所: Volume, 代码以 000/001/002/003/300/301/302 开头
+            additionalStocks = exec SecurityID from (
+                select SecurityID, sum(Volume) as totalVol 
+                from t 
+                where Date = calDate 
+                  and (SecurityID like "000%" or SecurityID like "001%" or SecurityID like "002%" or SecurityID like "003%" or SecurityID like "300%" or SecurityID like "301%" or SecurityID like "302%")
+                  and SecurityID not in validStocks
+                group by SecurityID
+                order by totalVol desc
+            ) limit needCount
+        } else if (exchange == "SH") {
+            // 上交所: TradVolume, 代码以 6 开头
+            additionalStocks = exec SecurityID from (
+                select SecurityID, sum(TradVolume) as totalVol 
+                from t 
+                where Date = calDate and SecurityID like "6%" and SecurityID not in validStocks
+                group by SecurityID
+                order by totalVol desc
+            ) limit needCount
+        } else {
+            // BOTH: 需要分别处理（暂不实现，因为会涉及两个不同的数据库）
+            additionalStocks = array(SYMBOL)
+        }
+        
+        validStocks = validStocks.join(additionalStocks)
+    }
+    
+    stockCount = validStocks.size()
+    exchangeName = iif(exchange == "SH", "沪市", iif(exchange == "SZ", "深市", "沪深"))
+    print("  - 有效" + exchangeName + "股票数量: " + string(stockCount))
+    
+    if (stockCount > 0) {
+        print("  - 样本股票: " + concat(validStocks[0:min(5, stockCount)], ", ") + " ...")
+    }
+    
+    return validStocks
+}
+
+
+// ===================================================================================================
+// 第二部分: 5分钟K线数据准备 (两种方式)
+// ===================================================================================================
+
+/**
+ * 函数名: prepare5MinKlineData_LeeReady
+ * 功能: 从 Level-2 快照数据合成5分钟K线，使用挂单量计算 NVOL
+ * 
+ * 【公式(6) 挂单量方式 - Aldridge (2012)】
+ * 基于买一/卖一挂单量差异衡量订单流不平衡:
+ * - NVOL = AskVolume1 - BidVolume1 (卖一挂单量 - 买一挂单量)
+ * - NVOL_Normalized = NVOL / (AskVolume1 + BidVolume1) (标准化，范围 -1 到 1)
+ * 
+ * 【经济含义 - 符号修正后】
+ * - NVOL > 0: 卖方挂单多 → 卖方流动性充足 → 买方可轻松吃单 → 价格上涨
+ * - NVOL < 0: 买方挂单多 → 买方流动性充足 → 卖方可轻松吃单 → 价格下跌
+ * - 挂单量反映市场参与者的买卖意愿和信息
+ *
+ * @param dbName 数据库名称
+ * @param tableName 表名称
+ * @param calDate 计算日期
+ * @param stockList 股票列表
+ * @return 5分钟K线数据表 (包含挂单量 NVOL)
+ */
+def prepare5MinKlineData_LeeReady(dbName, tableName, calDate, stockList){
+    print("\n[函数] prepare5MinKlineData_LeeReady: 使用买一/卖一挂单量计算 NVOL (Aldridge 公式6)...")
+    print("  【公式(6)说明 - 使用买一/卖一挂单量】")
+    print("    - NVOL_t = AskVolume1 - BidVolume1 (卖一挂单量 - 买一挂单量)")
+    print("    - NVOL > 0: 卖一挂单多 → 卖方流动性充足 → 买方可轻松吃单 → 价格上涨")
+    print("    - NVOL < 0: 买一挂单多 → 买方流动性充足 → 卖方可轻松吃单 → 价格下跌")
+    
+    t = loadTable(dbName, tableName)
+    
+    // 根据表名判断列名（上交所用TradVolume，深交所用Volume）
+    isShenzhen = (tableName like "%mdl_6%")
+    
+    // ---------------------------------------------------------------------------------
+    // Step 1: 提取原始快照数据
+    // ---------------------------------------------------------------------------------
+    print("  [Step 1] 提取原始快照数据...")
+    
+    if (isShenzhen) {
+        // 深交所：使用 Volume 列
+        snapshotData = select 
+            SecurityID,
+            concatDateTime(Date, UpdateTime) as TickTime,
+            UpdateTime,
+            LastPrice,
+            PreCloPrice,
+            HighPrice,
+            LowPrice,
+            long(Volume) as TradVolume,
+            Turnover,
+            long(BidVolume1) as BidVolume1,
+            long(AskVolume1) as AskVolume1,
+            BidPrice1,
+            AskPrice1
+        from t
+        where Date = calDate 
+          and SecurityID in stockList
+          and UpdateTime >= 09:30:00.000
+          and ((UpdateTime between 09:30:00.000 : 11:30:00.000) or 
+               (UpdateTime between 13:00:00.000 : 15:00:00.000))
+        order by SecurityID, TickTime
+    } else {
+        // 上交所：使用 TradVolume 列
+        snapshotData = select 
+            SecurityID,
+            concatDateTime(Date, UpdateTime) as TickTime,
+            UpdateTime,
+            LastPrice,
+            PreCloPrice,
+            HighPrice,
+            LowPrice,
+            long(TradVolume) as TradVolume,
+            Turnover,
+            long(BidVolume1) as BidVolume1,
+            long(AskVolume1) as AskVolume1,
+            BidPrice1,
+            Askprice1 as AskPrice1
+        from t
+        where Date = calDate 
+          and SecurityID in stockList
+          and UpdateTime >= 09:30:00.000
+          and ((UpdateTime between 09:30:00.000 : 11:30:00.000) or 
+               (UpdateTime between 13:00:00.000 : 15:00:00.000))
+        order by SecurityID, TickTime
+    }
+    
+    rowCount = exec count(*) from snapshotData
+    print("  - 原始快照记录数: " + string(rowCount))
+    
+    if (rowCount == 0) {
+        print("  [错误] 无数据，请检查日期和股票列表")
+        return NULL
+    }
+    
+    // ---------------------------------------------------------------------------------
+    // Step 2: 聚合为5分钟K线，使用挂单量计算 NVOL
+    // ---------------------------------------------------------------------------------
+    print("  [Step 2] 聚合为5分钟K线 (使用挂单量)...")
+    
+    kline5min = select 
+        SecurityID,
+        bar(UpdateTime, 5m) as BarTime,
+        // OHLC
+        first(LastPrice) as OpenPrice,
+        max(LastPrice) as HighPrice,
+        min(iif(LastPrice > 0, LastPrice, NULL)) as LowPrice,
+        last(LastPrice) as ClosePrice,
+        // 成交量和成交额 (用增量计算)
+        last(TradVolume) - first(TradVolume) as Volume,
+        last(Turnover) - first(Turnover) as Turnover,
+        // 【公式(6)】NVOL = AskVolume1 - BidVolume1 (买一/卖一挂单量之差)
+        // 使用5分钟窗口内的平均挂单量
+        avg(BidVolume1) as AvgBidVol,
+        avg(AskVolume1) as AvgAskVol,
+        // 也记录最后时刻的挂单量
+        last(BidVolume1) as LastBidVol,
+        last(AskVolume1) as LastAskVol,
+        // 快照数量
+        count(*) as SnapCount
+    from snapshotData
+    where LastPrice > 0 and BidVolume1 > 0 and AskVolume1 > 0
+    group by SecurityID, bar(UpdateTime, 5m) as BarTime
+    order by SecurityID, BarTime
+    
+    // ---------------------------------------------------------------------------------
+    // Step 3: 计算 Kyle's λ 所需的核心变量
+    // ---------------------------------------------------------------------------------
+    print("  [Step 3] 计算核心变量 (基于挂单量)...")
+    
+    klineWithMetrics = select 
+        SecurityID,
+        BarTime,
+        OpenPrice,
+        HighPrice,
+        LowPrice,
+        ClosePrice,
+        Volume,
+        Turnover,
+        AvgBidVol,
+        AvgAskVol,
+        LastBidVol,
+        LastAskVol,
+        SnapCount,
+        // ΔP: 价格变化 (收盘价 - 开盘价)
+        (ClosePrice - OpenPrice) as DeltaPrice,
+        // ΔP%: 收益率
+        iif(OpenPrice > 0, (ClosePrice - OpenPrice) / OpenPrice, NULL) as Return,
+        // 绝对价格变化
+        abs(ClosePrice - OpenPrice) as AbsDeltaPrice,
+        // 【公式(6)】NVOL = AskVolume1 - BidVolume1 (卖一挂单 - 买一挂单)
+        // 经济含义: 卖一挂单多 → 卖方提供流动性 → 买方容易吃单 → 价格上涨
+        (AvgAskVol - AvgBidVol) as NVOL_LR,
+        // 标准化 NVOL: NVOL / (AskVol + BidVol)
+        iif((AvgBidVol + AvgAskVol) > 0, 
+            double(AvgAskVol - AvgBidVol) / (AvgBidVol + AvgAskVol), 
+            NULL) as NVOL_Normalized_LR,
+        // 买卖挂单比率
+        iif(AvgAskVol > 0, AvgBidVol / AvgAskVol, NULL) as BidAskRatio
+    from kline5min
+    where Volume > 0 and ClosePrice > 0 and OpenPrice > 0
+    context by SecurityID
+    
+    // ---------------------------------------------------------------------------------
+    // Step 4: 计算滞后变量 (用于回归)
+    // ---------------------------------------------------------------------------------
+    print("  [Step 4] 计算滞后变量...")
+    
+    klineFinal = select 
+        *,
+        // 滞后一期价格
+        prev(ClosePrice) as LagClosePrice,
+        // 滞后一期订单流
+        prev(NVOL_LR) as LagNVOL_LR
+    from klineWithMetrics
+    context by SecurityID
+    
+    barCount = exec count(*) from klineFinal
+    stockCount = exec count(distinct SecurityID) from klineFinal
+    print("  - 5分钟K线总数: " + string(barCount))
+    print("  - 股票数量: " + string(stockCount))
+    
+    // 统计挂单量情况
+    avgBid = exec avg(AvgBidVol) from klineFinal
+    avgAsk = exec avg(AvgAskVol) from klineFinal
+    avgNVOL = exec avg(NVOL_LR) from klineFinal
+    print("  - 平均买一挂单量 (BidVolume1): " + string(round(avgBid[0] / 10000, 2)) + "万股")
+    print("  - 平均卖一挂单量 (AskVolume1): " + string(round(avgAsk[0] / 10000, 2)) + "万股")
+    print("  - 平均 NVOL (卖一-买一): " + string(round(avgNVOL[0] / 10000, 2)) + "万股")
+    
+    return klineFinal
+}
+
+
+/**
+ * 函数名: prepare5MinKlineData_Trade
+ * 功能: 从逐笔成交数据 (mdl_4_24_0) 计算真实的主动买卖成交量
+ * 
+ * 【数据说明】mdl_4_24_0 表的成交记录判断:
+ * - 只有 BuyOrderNO != 0 且 SellOrderNO != 0 才是真实成交
+ * - Type='A'/'D' 是挂单/撤单记录，其中一个 NO 为 0，需要排除
+ * - 成交时订单号大小判断主动方 (订单号大的是晚到的主动方):
+ *   - BuyOrderNO > SellOrderNO → 买单晚到 → 主动买 (S_t^a)
+ *   - SellOrderNO > BuyOrderNO → 卖单晚到 → 主动卖 (S_t^b)
+ *
+ * @param dbName 数据库名称
+ * @param tradeTableName 逐笔成交表名称 (mdl_4_24_0)
+ * @param snapshotTableName 快照表名称 (用于获取价格)
+ * @param calDate 计算日期
+ * @param stockList 股票列表
+ * @return 5分钟K线数据表 (包含真实主动买卖成交量)
+ */
+def prepare5MinKlineData_Trade(dbName, tradeTableName, snapshotTableName, calDate, stockList){
+    print("\n[函数] prepare5MinKlineData_Trade: 使用逐笔成交数据计算真实主动买卖...")
+    print("  【数据说明】")
+    print("    - 只有 BuyOrderNO != 0 且 SellOrderNO != 0 才是真实成交 (排除挂单/撤单)")
+    print("    - 订单号大的是晚到的主动方")
+    print("    - BuyOrderNO > SellOrderNO → 买单晚到 → 主动买 (S_t^a)")
+    print("    - SellOrderNO > BuyOrderNO → 卖单晚到 → 主动卖 (S_t^b)")
+    
+    tradeTable = loadTable(dbName, tradeTableName)
+    snapshotTable = loadTable(dbName, snapshotTableName)
+    
+    // ---------------------------------------------------------------------------------
+    // 判断交易所类型 (通过表名判断)
+    // ---------------------------------------------------------------------------------
+    isShenzhen = (tradeTableName like "%mdl_6%")
+    
+    // ---------------------------------------------------------------------------------
+    // Step 1: 从逐笔成交数据提取主动买卖
+    // ---------------------------------------------------------------------------------
+    print("  [Step 1] 提取逐笔成交数据...")
+    
+    // 注意: 深交所和上交所的逐笔成交表列名不同
+    // 深交所: TransactTime, BidApplSeqNum, OfferApplSeqNum, LastPx, LastQty
+    // 上交所: TickTime, BuyOrderNO, SellOrderNO, Price, Qty
+    
+    if (isShenzhen) {
+        // 深交所列名
+        tradeData = select 
+            SecurityID,
+            TransactTime as TickTime,
+            BidApplSeqNum as BuyOrderNO,
+            OfferApplSeqNum as SellOrderNO,
+            LastPx as Price,
+            long(LastQty) as Qty,
+            // 主动买/卖：订单号大者为主动方
+            iif(BidApplSeqNum > OfferApplSeqNum, LastQty, 0) as BuyQty,
+            iif(OfferApplSeqNum > BidApplSeqNum, LastQty, 0) as SellQty
+        from tradeTable
+        where Date = calDate 
+          and SecurityID in stockList
+        order by SecurityID, TickTime
+    } else {
+        // 上交所列名
+        tradeData = select 
+            SecurityID,
+            TickTime,
+            BuyOrderNO,
+            SellOrderNO,
+            Price,
+            long(Qty) as Qty,
+            // 【重要】只有 BuyOrderNO != 0 且 SellOrderNO != 0 才是真实成交单
+            // Type='A'/'D' 是挂单/撤单，其中一个 NO 为 0，需要排除
+            // 根据买卖单编号大小判断主动方 (订单号大的是晚到的主动方)
+            iif(BuyOrderNO > SellOrderNO, Qty, 0) as BuyQty,    // 主动买成交量 (S_t^a)
+            iif(SellOrderNO > BuyOrderNO, Qty, 0) as SellQty    // 主动卖成交量 (S_t^b)
+        from tradeTable
+        where Date = calDate 
+          and SecurityID in stockList
+          and Qty > 0
+          and BuyOrderNO != 0 and SellOrderNO != 0             // 【重要】只保留真实成交
+          and TickTime >= 09:30:00.000
+          and ((TickTime between 09:30:00.000 : 11:30:00.000) or 
+               (TickTime between 13:00:00.000 : 15:00:00.000))
+        order by SecurityID, TickTime
+    }
+    
+    tradeRowCount = exec count(*) from tradeData
+    print("  - 逐笔成交记录数: " + string(tradeRowCount))
+    
+    if (tradeRowCount == 0) {
+        print("  [错误] 无逐笔成交数据")
+        return NULL
+    }
+    
+    // ---------------------------------------------------------------------------------
+    // Step 2: 聚合为5分钟的主动买卖成交量
+    // ---------------------------------------------------------------------------------
+    print("  [Step 2] 聚合为5分钟窗口...")
+    
+    trade5min = select 
+        SecurityID,
+        bar(TickTime, 5m) as BarTime,
+        sum(Qty) as Volume_Trade,
+        sum(Qty * Price) as Turnover_Trade,
+        // S_t^a: 主动买成交量 (在卖价执行)
+        sum(BuyQty) as BuyExecVol_Trade,
+        // S_t^b: 主动卖成交量 (在买价执行)
+        sum(SellQty) as SellExecVol_Trade,
+        // OHLC from trade data
+        first(Price) as OpenPrice_Trade,
+        max(Price) as HighPrice_Trade,
+        min(Price) as LowPrice_Trade,
+        last(Price) as ClosePrice_Trade,
+        count(*) as TradeCount
+    from tradeData
+    group by SecurityID, bar(TickTime, 5m) as BarTime
+    order by SecurityID, BarTime
+    
+    // ---------------------------------------------------------------------------------
+    // Step 3: 从快照数据获取更准确的价格信息
+    // ---------------------------------------------------------------------------------
+    print("  [Step 3] 获取快照价格数据...")
+    
+    snapshotData = select 
+        SecurityID,
+        bar(UpdateTime, 5m) as BarTime,
+        first(LastPrice) as OpenPrice,
+        max(LastPrice) as HighPrice,
+        min(iif(LastPrice > 0, LastPrice, NULL)) as LowPrice,
+        last(LastPrice) as ClosePrice,
+        last(PreCloPrice) as PreClosePrice
+    from snapshotTable
+    where Date = calDate 
+      and SecurityID in stockList
+      and UpdateTime >= 09:30:00.000
+      and LastPrice > 0
+    group by SecurityID, bar(UpdateTime, 5m) as BarTime
+    
+    // ---------------------------------------------------------------------------------
+    // Step 4: 合并逐笔成交和快照数据
+    // ---------------------------------------------------------------------------------
+    print("  [Step 4] 合并数据...")
+    
+    kline5min = select 
+        trade5min.SecurityID,
+        trade5min.BarTime,
+        // 优先使用快照价格，若无则用逐笔价格
+        iif(isValid(snapshotData.OpenPrice), snapshotData.OpenPrice, trade5min.OpenPrice_Trade) as OpenPrice,
+        iif(isValid(snapshotData.HighPrice), snapshotData.HighPrice, trade5min.HighPrice_Trade) as HighPrice,
+        iif(isValid(snapshotData.LowPrice), snapshotData.LowPrice, trade5min.LowPrice_Trade) as LowPrice,
+        iif(isValid(snapshotData.ClosePrice), snapshotData.ClosePrice, trade5min.ClosePrice_Trade) as ClosePrice,
+        trade5min.Volume_Trade as Volume,
+        trade5min.Turnover_Trade as Turnover,
+        trade5min.BuyExecVol_Trade,
+        trade5min.SellExecVol_Trade,
+        trade5min.TradeCount,
+        snapshotData.PreClosePrice
+    from lj(trade5min, snapshotData, [`SecurityID, `BarTime])
+    where trade5min.Volume_Trade > 0
+    
+    // ---------------------------------------------------------------------------------
+    // Step 5: 计算核心变量
+    // ---------------------------------------------------------------------------------
+    print("  [Step 5] 计算核心变量...")
+    
+    klineWithMetrics = select 
+        SecurityID,
+        BarTime,
+        OpenPrice,
+        HighPrice,
+        LowPrice,
+        ClosePrice,
+        Volume,
+        Turnover,
+        BuyExecVol_Trade,
+        SellExecVol_Trade,
+        TradeCount,
+        PreClosePrice,
+        // ΔP%: 收益率
+        iif(OpenPrice > 0, (ClosePrice - OpenPrice) / OpenPrice, NULL) as Return,
+        // 【关键】NVOL = S_t^a - S_t^b = 主动买 - 主动卖 (买压 - 卖压)
+        // NVOL > 0: 买方压力大于卖方 → 价格应上涨 → λ > 0
+        // NVOL < 0: 卖方压力大于买方 → 价格应下跌 → λ > 0
+        (BuyExecVol_Trade - SellExecVol_Trade) as NVOL_Trade,
+        // 标准化 NVOL
+        iif(Volume > 0, double(BuyExecVol_Trade - SellExecVol_Trade) / Volume, NULL) as NVOL_Normalized_Trade,
+        // 买卖不平衡比率 (Order Imbalance)
+        iif((SellExecVol_Trade + BuyExecVol_Trade) > 0, 
+            double(BuyExecVol_Trade - SellExecVol_Trade) / (SellExecVol_Trade + BuyExecVol_Trade), 
+            NULL) as OIB_Trade
+    from kline5min
+    where OpenPrice > 0 and ClosePrice > 0
+    context by SecurityID
+    
+    // ---------------------------------------------------------------------------------
+    // Step 6: 计算滞后变量
+    // ---------------------------------------------------------------------------------
+    print("  [Step 6] 计算滞后变量...")
+    
+    klineFinal = select 
+        *,
+        prev(ClosePrice) as LagClosePrice,
+        prev(NVOL_Trade) as LagNVOL_Trade
+    from klineWithMetrics
+    context by SecurityID
+    
+    barCount = exec count(*) from klineFinal
+    stockCount = exec count(distinct SecurityID) from klineFinal
+    print("  - 5分钟K线总数: " + string(barCount))
+    print("  - 股票数量: " + string(stockCount))
+    
+    // 统计真实主动买卖情况
+    totalBuy = exec sum(BuyExecVol_Trade) from klineFinal
+    totalSell = exec sum(SellExecVol_Trade) from klineFinal
+    totalVol = exec sum(Volume) from klineFinal
+    print("  - 主动买成交量占比: " + string(round(totalBuy[0] * 100.0 / totalVol[0], 2)) + "%")
+    print("  - 主动卖成交量占比: " + string(round(totalSell[0] * 100.0 / totalVol[0], 2)) + "%")
+    
+    return klineFinal
+}
+
+
+/**
+ * 函数名: prepare5MinKlineData_LeeReady_Classic
+ * 功能: 从 Level-2 快照数据合成5分钟K线，使用经典 Lee-Ready (1991) 规则判断主动买卖
+ * 
+ * 【Lee-Ready (1991) 经典规则】
+ * 用成交价与买卖报价中点比较来判断主动方向:
+ * - 成交价 > (Bid+Ask)/2 (中点)  → 主动买 (买方吃卖方挂单)
+ * - 成交价 < (Bid+Ask)/2 (中点)  → 主动卖 (卖方吃买方挂单)
+ * - 成交价 = 中点 → 使用 Tick Test: 比较与前一笔成交价
+ * 
+ * 数据来源: Level-2 快照数据 (MarketData 表)
+ * 
+ * @param dbName 数据库名称
+ * @param tableName 表名称
+ * @param calDate 计算日期
+ * @param stockList 股票列表
+ * @return 5分钟K线数据表 (包含 Lee-Ready 方式估计的主动买卖成交量)
+ */
+def prepare5MinKlineData_LeeReady_Classic(dbName, tableName, calDate, stockList){
+    print("\n[函数] prepare5MinKlineData_LeeReady_Classic: 使用经典 Lee-Ready (1991) 规则...")
+    print("  【Lee-Ready 规则说明】")
+    print("    - 成交价 > 中点价 (Bid+Ask)/2 → 主动买")
+    print("    - 成交价 < 中点价 (Bid+Ask)/2 → 主动卖")
+    print("    - 成交价 = 中点价 → 使用 Tick Test (与前一价比较)")
+    
+    t = loadTable(dbName, tableName)
+    
+    // 根据表名判断列名（上交所用TradVolume，深交所用Volume）
+    isShenzhen = (tableName like "%mdl_6%")
+    
+    // ---------------------------------------------------------------------------------
+    // Step 1: 提取原始快照数据，计算中点价
+    // ---------------------------------------------------------------------------------
+    print("  [Step 1] 提取原始快照数据...")
+    
+    if (isShenzhen) {
+        // 深交所：使用 Volume 列
+        snapshotData = select 
+            SecurityID,
+            concatDateTime(Date, UpdateTime) as TickTime,
+            UpdateTime,
+            LastPrice,
+            PreCloPrice,
+            long(Volume) as TradVolume,
+            Turnover,
+            BidPrice1,
+            AskPrice1,
+            // 计算中点价
+            (BidPrice1 + AskPrice1) / 2.0 as MidPrice
+        from t
+        where Date = calDate 
+          and SecurityID in stockList
+          and UpdateTime >= 09:30:00.000
+          and ((UpdateTime between 09:30:00.000 : 11:30:00.000) or 
+               (UpdateTime between 13:00:00.000 : 15:00:00.000))
+          and BidPrice1 > 0 and AskPrice1 > 0
+        order by SecurityID, TickTime
+    } else {
+        // 上交所：使用 TradVolume 列
+        snapshotData = select 
+            SecurityID,
+            concatDateTime(Date, UpdateTime) as TickTime,
+            UpdateTime,
+            LastPrice,
+            PreCloPrice,
+            long(TradVolume) as TradVolume,
+            Turnover,
+            BidPrice1,
+            Askprice1 as AskPrice1,
+            // 计算中点价
+            (BidPrice1 + Askprice1) / 2.0 as MidPrice
+        from t
+        where Date = calDate 
+          and SecurityID in stockList
+          and UpdateTime >= 09:30:00.000
+          and ((UpdateTime between 09:30:00.000 : 11:30:00.000) or 
+               (UpdateTime between 13:00:00.000 : 15:00:00.000))
+          and BidPrice1 > 0 and Askprice1 > 0
+        order by SecurityID, TickTime
+    }
+    
+    rowCount = exec count(*) from snapshotData
+    print("  - 原始快照记录数: " + string(rowCount))
+    
+    if (rowCount == 0) {
+        print("  [错误] 无数据")
+        return NULL
+    }
+    
+    // ---------------------------------------------------------------------------------
+    // Step 2: 计算每个快照的成交量增量和 Lee-Ready 方向判断
+    // ---------------------------------------------------------------------------------
+    print("  [Step 2] 计算成交量增量和 Lee-Ready 方向...")
+    
+    snapshotWithDelta = select 
+        SecurityID,
+        TickTime,
+        UpdateTime,
+        LastPrice,
+        MidPrice,
+        BidPrice1,
+        AskPrice1,
+        TradVolume,
+        Turnover,
+        // 计算成交量增量 (当前累计成交量 - 前一快照累计成交量)
+        TradVolume - prev(TradVolume) as DeltaVolume,
+        // 计算成交额增量
+        Turnover - prev(Turnover) as DeltaTurnover,
+        // Lee-Ready 规则判断方向
+        // 1 = 主动买, -1 = 主动卖, 0 = 无法判断
+        iif(LastPrice > MidPrice, 1,
+            iif(LastPrice < MidPrice, -1,
+                // Tick Test: 价格等于中点时，与前一笔价格比较
+                iif(LastPrice > prev(LastPrice), 1,
+                    iif(LastPrice < prev(LastPrice), -1, 0)))) as LR_Direction
+    from snapshotData
+    context by SecurityID
+    
+    // 过滤掉无效增量 (第一条记录或增量为0)
+    snapshotFiltered = select * from snapshotWithDelta 
+                       where DeltaVolume > 0 and isValid(LR_Direction)
+    
+    // ---------------------------------------------------------------------------------
+    // Step 3: 聚合为5分钟K线
+    // ---------------------------------------------------------------------------------
+    print("  [Step 3] 聚合为5分钟K线...")
+    
+    kline5min = select 
+        SecurityID,
+        bar(UpdateTime, 5m) as BarTime,
+        // OHLC
+        first(LastPrice) as OpenPrice,
+        max(LastPrice) as HighPrice,
+        min(iif(LastPrice > 0, LastPrice, NULL)) as LowPrice,
+        last(LastPrice) as ClosePrice,
+        // 成交量和成交额
+        sum(DeltaVolume) as Volume,
+        sum(DeltaTurnover) as Turnover,
+        // Lee-Ready 方式估计的主动买卖成交量
+        sum(iif(LR_Direction == 1, DeltaVolume, 0)) as BuyVol_LR_Classic,
+        sum(iif(LR_Direction == -1, DeltaVolume, 0)) as SellVol_LR_Classic,
+        // 快照数量
+        count(*) as SnapCount
+    from snapshotFiltered
+    group by SecurityID, bar(UpdateTime, 5m) as BarTime
+    order by SecurityID, BarTime
+    
+    // ---------------------------------------------------------------------------------
+    // Step 4: 计算核心变量
+    // ---------------------------------------------------------------------------------
+    print("  [Step 4] 计算核心变量...")
+    
+    klineWithMetrics = select 
+        SecurityID,
+        BarTime,
+        OpenPrice,
+        HighPrice,
+        LowPrice,
+        ClosePrice,
+        Volume,
+        Turnover,
+        BuyVol_LR_Classic,
+        SellVol_LR_Classic,
+        SnapCount,
+        // 收益率
+        iif(OpenPrice > 0, (ClosePrice - OpenPrice) / OpenPrice, NULL) as Return,
+        // NVOL = 主动买 - 主动卖
+        (BuyVol_LR_Classic - SellVol_LR_Classic) as NVOL_LR_Classic,
+        // 标准化 NVOL
+        iif(Volume > 0, double(BuyVol_LR_Classic - SellVol_LR_Classic) / Volume, NULL) as NVOL_Normalized_LR_Classic,
+        // Order Imbalance (买卖不平衡比率)
+        iif((BuyVol_LR_Classic + SellVol_LR_Classic) > 0,
+            double(BuyVol_LR_Classic - SellVol_LR_Classic) / (BuyVol_LR_Classic + SellVol_LR_Classic),
+            NULL) as OIB_LR_Classic
+    from kline5min
+    where Volume > 0 and OpenPrice > 0 and ClosePrice > 0
+    
+    // ---------------------------------------------------------------------------------
+    // Step 5: 计算滞后变量
+    // ---------------------------------------------------------------------------------
+    print("  [Step 5] 计算滞后变量...")
+    
+    klineFinal = select 
+        *,
+        prev(ClosePrice) as LagClosePrice,
+        prev(NVOL_LR_Classic) as LagNVOL_LR_Classic
+    from klineWithMetrics
+    context by SecurityID
+    
+    barCount = exec count(*) from klineFinal
+    stockCount = exec count(distinct SecurityID) from klineFinal
+    print("  - 5分钟K线总数: " + string(barCount))
+    print("  - 股票数量: " + string(stockCount))
+    
+    // 统计主动买卖情况
+    totalBuy = exec sum(BuyVol_LR_Classic) from klineFinal
+    totalSell = exec sum(SellVol_LR_Classic) from klineFinal
+    totalVol = exec sum(Volume) from klineFinal
+    print("  - Lee-Ready 主动买成交量占比: " + string(round(totalBuy[0] * 100.0 / totalVol[0], 2)) + "%")
+    print("  - Lee-Ready 主动卖成交量占比: " + string(round(totalSell[0] * 100.0 / totalVol[0], 2)) + "%")
+    
+    return klineFinal
+}
+
+
+// ===================================================================================================
+// 第三部分: Kyle's λ 计算 - Kyle (1985) 原始理论版
+// ===================================================================================================
+
+/**
+ * 函数名: calcKyleLambdaTheoretical
+ * 功能: 使用 Kyle (1985) 原始理论公式计算 λ
+ * 
+ * 理论公式: λ = sqrt(Σ_0 / σ_u^2)
+ * 
+ * 其中:
+ * - Σ_0: 私人信息初始方差 = Var(v - p_0)
+ *        v 是资产真实清算价值 (用收盘价代理)
+ *        p_0 是初始价格 (用开盘价代理)
+ * - σ_u^2: 噪声交易瞬时方差
+ *        【重要修改】使用逐笔成交数据的净订单流（买单-卖单）估计
+ *        通过订单流分解估计，剔除内幕交易的趋势成分
+ * 
+ * 经济含义:
+ * - Σ_0 越大 → 信息不对称越严重 → λ 越大 → 流动性越差
+ * - σ_u^2 越大 → 噪声交易越多 → λ 越小 → 流动性越好 (噪声掩护了信息交易)
+ * 
+ * @param dbName 数据库名称
+ * @param tableName 表名称
+ * @param calDate 计算日期
+ * @param stockList 股票列表
+ * @param klineData_LR 5分钟K线数据 - 挂单量方式 (用于估计 Σ_0)
+ * @param klineData_Trade 5分钟K线数据 - 逐笔成交方式 (用于估计 σ_u^2)
+ * @return 每只股票的 Kyle's λ (理论版)
+ */
+def calcKyleLambdaTheoretical(dbName, tableName, calDate, stockList, klineData_LR, klineData_Trade){
+    print("\n[函数] calcKyleLambdaTheoretical: 计算 Kyle (1985) 原始理论版 λ...")
+    print("  理论公式: λ = sqrt(Σ_0 / σ_u^2)")
+    print("  【σ_u^2 估计方法】使用逐笔成交数据的净订单流 (买单-卖单)")
+    
+    t = loadTable(dbName, tableName)
+    
+    // ---------------------------------------------------------------------------------
+    // 子步骤 1: 估计私人信息初始方差 Σ_0 = Var(v - p_0)
+    // ---------------------------------------------------------------------------------
+    print("\n  [子步骤 1] 估计私人信息初始方差 Σ_0...")
+    print("    - v (真实价值): 使用每日收盘价代理")
+    print("    - p_0 (初始价格): 使用每日开盘价代理")
+    print("    - Σ_0 = Var(收益率)")
+    
+    // 方法: 使用当日日内数据估计
+    // 对于单日数据，使用5分钟K线的价格偏差来估计
+    // 每个5分钟窗口的 (ClosePrice - OpenPrice) 可视为局部的 (v - p_0)
+    
+    // 计算每只股票的 Σ_0 (使用挂单量方式的K线数据，因为价格信息更准确)
+    // 使用日内5分钟收益的方差，并年化到日频
+    sigma0_data = select 
+        SecurityID,
+        // 日内价格偏差 (收盘价 - 开盘价) 的方差
+        var(ClosePrice - OpenPrice) as Sigma0_5min,
+        // 使用日内收益率的方差
+        var(Return) as Sigma0_Return,
+        // 样本量
+        count(*) as NumBars,
+        // 日内价格波动范围
+        max(HighPrice) - min(LowPrice) as DailyRange,
+        // 首个开盘价 (代理 p_0)
+        first(OpenPrice) as DayOpenPrice,
+        // 最后收盘价 (代理 v)
+        last(ClosePrice) as DayClosePrice
+    from klineData_LR
+    group by SecurityID
+    
+    // ---------------------------------------------------------------------------------
+    // 子步骤 2: 估计噪声交易瞬时方差 σ_u^2
+    // 【重要】使用逐笔成交数据的净订单流 (买单-卖单) 来估计
+    // ---------------------------------------------------------------------------------
+    print("\n  [子步骤 2] 估计噪声交易瞬时方差 σ_u^2...")
+    print("    - 【数据源】逐笔成交数据 (mdl_4_24_0)")
+    print("    - 净订单流 = 主动买成交量 - 主动卖成交量 (买单推动 - 卖单推动)")
+    print("    - 总订单流 O_t = Δx_t (内幕) + Δu_t (噪声)")
+    print("    - 内幕交易 Δx_t: 使用移动平均提取趋势成分")
+    print("    - 噪声交易 Δu_t: 总订单流 - 趋势成分")
+    print("    - σ_u^2 = Var(Δu_t)")
+    print("    - 使用标准化净订单流 NVOL_Normalized = (Buy - Sell) / (Buy + Sell)")
+    
+    // 【重要修改】使用逐笔成交数据的标准化净订单流
+    // NVOL_Normalized_Trade = (BuyExecVol - SellExecVol) / Volume
+    // OIB_Trade = (BuyExecVol - SellExecVol) / (BuyExecVol + SellExecVol) [更好的标准化]
+    orderFlowData = select 
+        SecurityID,
+        BarTime,
+        NVOL_Normalized_Trade,
+        OIB_Trade,
+        Volume,
+        Return,
+        // 使用 OIB (Order Imbalance) 作为标准化订单流，范围 [-1, 1]
+        OIB_Trade as OrderFlow_Norm
+    from klineData_Trade
+    where isValid(OIB_Trade) and isValid(Volume)
+    order by SecurityID, BarTime
+    
+    // 计算移动平均以分离内幕交易趋势
+    // 窗口大小 L = 5 (即5个5分钟窗口 = 25分钟)
+    orderFlowWithMA = select 
+        SecurityID,
+        BarTime,
+        OrderFlow_Norm,
+        // 移动平均 = 内幕交易的趋势成分 Δx_t
+        mavg(OrderFlow_Norm, 5, 1) as OrderFlow_Trend
+    from orderFlowData
+    context by SecurityID
+    
+    // 计算噪声交易 Δu_t = O_t - Δx_t
+    noiseTradeData = select 
+        SecurityID,
+        BarTime,
+        OrderFlow_Norm,
+        OrderFlow_Trend,
+        // 噪声交易成分 (标准化订单流)
+        (OrderFlow_Norm - OrderFlow_Trend) as NoiseOrderFlow
+    from orderFlowWithMA
+    where isValid(OrderFlow_Trend)
+    
+    // 计算每只股票的噪声交易方差
+    // 时间间隔 Δt = 5分钟 / (6小时×60分钟) = 5/360 ≈ 0.01389 (以交易日为单位)
+    deltaT = 5.0 / 360.0  // 以交易日为单位 (每日约6小时交易 = 360分钟)
+    
+    sigmaU2_data = select 
+        SecurityID,
+        // 噪声订单流的样本方差 (标准化的)
+        var(NoiseOrderFlow) as Var_NoiseOrderFlow,
+        // 瞬时方差 σ_u^2 = Var(Δu_t)
+        // 修正: 不再除以 deltaT，保持与 Σ_0 (5分钟收益率方差) 相同的时间尺度
+        var(NoiseOrderFlow) as SigmaU2_OrderFlow,
+        // 标准差
+        std(NoiseOrderFlow) as Std_NoiseOrderFlow,
+        // 样本量
+        count(*) as NumObservations
+    from noiseTradeData
+    group by SecurityID
+    
+    // ---------------------------------------------------------------------------------
+    // 子步骤 3: 合并计算 λ = sqrt(Σ_0 / σ_u^2)
+    // ---------------------------------------------------------------------------------
+    print("\n  [子步骤 3] 计算 λ = sqrt(Σ_0 / σ_u^2)...")
+    
+    // 合并 Σ_0 和 σ_u^2 数据
+    lambdaData = select 
+        SecurityID,
+        sigma0_data.Sigma0_5min as Sigma0_5min,
+        sigma0_data.Sigma0_Return as Sigma0_Return,
+        sigma0_data.NumBars,
+        sigma0_data.DailyRange,
+        sigma0_data.DayOpenPrice,
+        sigma0_data.DayClosePrice,
+        sigmaU2_data.Var_NoiseOrderFlow,
+        sigmaU2_data.SigmaU2_OrderFlow,
+        sigmaU2_data.Std_NoiseOrderFlow,
+        sigmaU2_data.NumObservations
+    from ej(sigma0_data, sigmaU2_data, `SecurityID)
+    
+    // 计算理论 λ
+    // 现在 Σ_0 = Var(Return) 是无量纲的
+    // σ_u^2 = Var(NVOL_Normalized) / Δt 也是无量纲的 (标准化订单流的方差)
+    // 所以 λ = sqrt(Σ_0 / σ_u^2) 也是无量纲的
+    
+    resultTable = select 
+        SecurityID,
+        Sigma0_5min,
+        Sigma0_Return,
+        SigmaU2_OrderFlow,
+        DailyRange,
+        NumBars,
+        NumObservations,
+        // ========== 理论 λ 计算 (都是标准化/无量纲的) ==========
+        // 方法1: λ = sqrt(Var(Return) / Var(NVOL_Normalized/Δt))
+        // 直接计算，无需额外缩放
+        iif(SigmaU2_OrderFlow > 0 and Sigma0_Return > 0, 
+            sqrt(Sigma0_Return / SigmaU2_OrderFlow), 
+            NULL) as Kyle_Lambda_Theoretical_V1,
+        
+        // 方法2: 收益率标准差 / 标准化噪声订单流标准差
+        iif(Std_NoiseOrderFlow > 0 and Sigma0_Return > 0,
+            sqrt(Sigma0_Return) / Std_NoiseOrderFlow,
+            NULL) as Kyle_Lambda_Theoretical_V2,
+        
+        // 方法3: 和方法1相同，保留用于兼容
+        iif(SigmaU2_OrderFlow > 0 and Sigma0_Return > 0,
+            sqrt(Sigma0_Return / SigmaU2_OrderFlow),
+            NULL) as Kyle_Lambda_Theoretical_V3,
+        
+        // ========== 辅助指标 ==========
+        // 信息不对称程度 (收益率波动率)
+        sqrt(Sigma0_Return) as InfoAsymmetry,
+        // 噪声交易活跃度 (σ_u 的开方)
+        sqrt(SigmaU2_OrderFlow) as NoiseTradeIntensity
+        
+    from lambdaData
+    where NumObservations >= 10  // 至少10个有效观测
+    order by SecurityID
+    
+    stockCount = exec count(*) from resultTable
+    print("  - 计算完成股票数: " + string(stockCount))
+    
+    // 输出统计摘要
+    avgLambda = exec avg(Kyle_Lambda_Theoretical_V3) from resultTable where isValid(Kyle_Lambda_Theoretical_V3)
+    medLambda = exec med(Kyle_Lambda_Theoretical_V3) from resultTable where isValid(Kyle_Lambda_Theoretical_V3)
+    print("  - 理论 λ (V3) 均值: " + string(avgLambda))
+    print("  - 理论 λ (V3) 中位数: " + string(medLambda))
+    
+    return resultTable
+}
+
+
+// ===================================================================================================
+// 第四部分: Kyle's λ 计算 - Aldridge (2012) 实证版 (OLS回归) - 两种方式
+// ===================================================================================================
+
+/**
+ * 函数名: calcKyleLambdaOLS_LeeReady
+ * 功能: 使用 OLS 回归估计 Kyle's λ (基于挂单量的 NVOL)
+ * 
+ * 模型 (符合 Aldridge 2012 公式6): 
+ *   Return_t = α + λ × NVOL_Normalized_t + ε_t
+ * 
+ * 其中 NVOL_Normalized = (AskVolume1 - BidVolume1) / (AskVolume1 + BidVolume1) (标准化订单流不平衡, 范围 -1 到 1)
+ * - AskVolume1: 卖一挂单量 (最优卖价处的挂单量)
+ * - BidVolume1: 买一挂单量 (最优买价处的挂单量)
+ * - NVOL > 0: 卖一挂单多 → 卖方提供流动性 → 买方容易吃单 → 价格上涨
+ * - NVOL > 0: 卖方流动性充足 → 买方可轻松吃单 → 价格上涨
+ * - λ: 标准化订单流不平衡增加1单位时的收益率变化
+ * 
+ * @param klineData_LR 使用挂单量的5分钟K线数据
+ * @return 每只股票的 Kyle's λ (OLS版本)
+ */
+def calcKyleLambdaOLS_LeeReady(klineData_LR){
+    print("\n[函数] calcKyleLambdaOLS_LeeReady: 计算 Aldridge (2012) OLS版 λ (买一/卖一挂单量)...")
+    print("  回归模型: Return_t = α + λ × NVOL_Normalized_LR + ε_t")
+    print("  NVOL_Normalized = (AskVolume1 - BidVolume1) / (AskVolume1 + BidVolume1)")
+    print("  经济含义: 卖一挂单多 → 卖方提供流动性 → 买方容易吃单 → 价格上涨")
+    print("  λ 含义: 订单流不平衡增加1单位时的收益率变化")
+    
+    // 获取所有股票列表
+    stockList = exec distinct SecurityID from klineData_LR order by SecurityID
+    stockCount = stockList.size()
+    print("  - 待计算股票数: " + string(stockCount))
+    
+    // 初始化结果表
+    resultColNames = `SecurityID`Kyle_Lambda_OLS_LR`Lambda_StdError_LR`Lambda_tstat_LR`Lambda_pvalue_LR`R2_LR`AdjR2_LR`Observations_LR`Intercept_LR
+    resultColTypes = [SYMBOL, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, INT, DOUBLE]
+    resultTable = table(1:0, resultColNames, resultColTypes)
+    
+    successCount = 0
+    failCount = 0
+    
+    for (stock in stockList) {
+        try {
+            // 提取该股票的数据（使用标准化 NVOL）
+            stockData = select Return, NVOL_Normalized_LR from klineData_LR 
+                        where SecurityID = stock 
+                          and isValid(Return) 
+                          and isValid(NVOL_Normalized_LR)
+                          and NVOL_Normalized_LR != 0
+            
+            obsCount = stockData.rows()
+            
+            if (obsCount < 10) {
+                failCount += 1
+                continue
+            }
+            
+            Y = stockData.Return
+            X = stockData.NVOL_Normalized_LR  // 标准化订单流不平衡 (-1 到 1)
+            
+            // OLS 回归
+            regResult = ols(Y, X, true, 2)
+            
+            coeffTable = regResult["Coefficient"]
+            regStats = regResult["RegressionStat"]
+            
+            lambda_value = coeffTable.beta[1]
+            stdError = coeffTable.stdError[1]
+            tstat = coeffTable.tstat[1]
+            pvalue = coeffTable.pvalue[1]
+            intercept = coeffTable.beta[0]
+            R2 = regStats.statistics[0]
+            AdjR2 = regStats.statistics[1]
+            
+            resultTable.append!(table([stock] as SecurityID, 
+                                      [lambda_value] as Kyle_Lambda_OLS_LR,
+                                      [stdError] as Lambda_StdError_LR,
+                                      [tstat] as Lambda_tstat_LR,
+                                      [pvalue] as Lambda_pvalue_LR,
+                                      [R2] as R2_LR,
+                                      [AdjR2] as AdjR2_LR,
+                                      [obsCount] as Observations_LR,
+                                      [intercept] as Intercept_LR))
+            
+            successCount += 1
+            
+        } catch(ex) {
+            failCount += 1
+            if (failCount == 1) {
+                print("  [调试] SquareRoot 回归失败示例: " + string(stock) + " | " + string(ex))
+            }
+        }
+    }
+    
+    print("  - 计算成功: " + string(successCount) + " 只")
+    print("  - 计算失败: " + string(failCount) + " 只")
+    
+    return resultTable
+}
+
+
+/**
+ * 函数名: calcKyleLambdaOLS_Trade
+ * 功能: 使用 OLS 回归估计 Kyle's λ (基于逐笔成交数据的真实 NVOL)
+ * 
+ * 模型 (符合 Aldridge 2012 公式6): 
+ *   Return_t = α + λ × NVOL_Normalized_t + ε_t
+ * 
+ * 其中 NVOL_Normalized = (S_t^a - S_t^b) / Volume (标准化, 基于真实订单编号判断)
+ * - λ: 标准化订单流不平衡增加1单位时的收益率变化
+ * 
+ * @param klineData_Trade 使用逐笔成交的5分钟K线数据
+ * @return 每只股票的 Kyle's λ (OLS版本，真实主动买卖)
+ */
+def calcKyleLambdaOLS_Trade(klineData_Trade){
+    print("\n[函数] calcKyleLambdaOLS_Trade: 计算 Aldridge (2012) OLS版 λ (逐笔成交数据)...")
+    print("  回归模型: Return_t = α + λ × NVOL_Normalized_Trade + ε_t")
+    print("  NVOL_Normalized = (主动买 - 主动卖) / 总成交量 (范围: -1 到 1)")
+    print("  λ 含义: 标准化订单流不平衡增加1单位时的收益率变化")
+    
+    stockList = exec distinct SecurityID from klineData_Trade order by SecurityID
+    stockCount = stockList.size()
+    print("  - 待计算股票数: " + string(stockCount))
+    
+    resultColNames = `SecurityID`Kyle_Lambda_OLS_Trade`Lambda_StdError_Trade`Lambda_tstat_Trade`Lambda_pvalue_Trade`R2_Trade`AdjR2_Trade`Observations_Trade`Intercept_Trade
+    resultColTypes = [SYMBOL, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, INT, DOUBLE]
+    resultTable = table(1:0, resultColNames, resultColTypes)
+    
+    successCount = 0
+    failCount = 0
+    
+    for (stock in stockList) {
+        try {
+            // 提取该股票的数据（使用标准化 NVOL）
+            stockData = select Return, NVOL_Normalized_Trade from klineData_Trade 
+                        where SecurityID = stock 
+                          and isValid(Return) 
+                          and isValid(NVOL_Normalized_Trade)
+                          and NVOL_Normalized_Trade != 0
+            
+            obsCount = stockData.rows()
+            
+            if (obsCount < 10) {
+                failCount += 1
+                continue
+            }
+            
+            Y = stockData.Return
+            X = stockData.NVOL_Normalized_Trade  // 标准化订单流不平衡 (-1 到 1)
+            
+            regResult = ols(Y, X, true, 2)
+            
+            coeffTable = regResult["Coefficient"]
+            regStats = regResult["RegressionStat"]
+            
+            lambda_value = coeffTable.beta[1]
+            stdError = coeffTable.stdError[1]
+            tstat = coeffTable.tstat[1]
+            pvalue = coeffTable.pvalue[1]
+            intercept = coeffTable.beta[0]
+            R2 = regStats.statistics[0]
+            AdjR2 = regStats.statistics[1]
+            
+            resultTable.append!(table([stock] as SecurityID, 
+                                      [lambda_value] as Kyle_Lambda_OLS_Trade,
+                                      [stdError] as Lambda_StdError_Trade,
+                                      [tstat] as Lambda_tstat_Trade,
+                                      [pvalue] as Lambda_pvalue_Trade,
+                                      [R2] as R2_Trade,
+                                      [AdjR2] as AdjR2_Trade,
+                                      [obsCount] as Observations_Trade,
+                                      [intercept] as Intercept_Trade))
+            
+            successCount += 1
+            
+        } catch(ex) {
+            failCount += 1
+        }
+    }
+    
+    print("  - 计算成功: " + string(successCount) + " 只")
+    print("  - 计算失败: " + string(failCount) + " 只")
+    
+    return resultTable
+}
+
+/**
+ * 函数名: calcKyleLambdaOLS_Trade_Advanced
+ * 功能: 改进版 OLS 计算 (控制市场收益率)
+ * 
+ * 模型: Return_i,t = α + λ * NVOL_i,t + β * MarketReturn_t + ε
+ * 改进点: 剔除大盘涨跌对个股价格的影响，分离出纯粹由订单流冲击导致的价格变化
+ */
+def calcKyleLambdaOLS_Trade_Advanced(klineData_Trade){
+    print("\n[函数] calcKyleLambdaOLS_Trade_Advanced: 改进版 OLS 计算 (控制市场收益率)...")
+    print("  回归模型: Return_t = α + λ × NVOL + β × MarketReturn + ε_t")
+    
+    // 1. 计算市场收益率 (所有股票的平均收益率)
+    marketRet = select avg(Return) as MarketReturn from klineData_Trade group by BarTime
+    
+    // 2. 关联回原数据
+    data = lj(klineData_Trade, marketRet, `BarTime)
+    
+    // 3. 逐个股票回归
+    stockList = exec distinct SecurityID from data order by SecurityID
+    
+    resultColNames = `SecurityID`Lambda_Advanced`Beta_Market`R2_Advanced
+    resultColTypes = [SYMBOL, DOUBLE, DOUBLE, DOUBLE]
+    resultTable = table(1:0, resultColNames, resultColTypes)
+    
+    successCount = 0
+    
+    for (stock in stockList) {
+        try {
+            stockData = select Return, NVOL_Normalized_Trade, MarketReturn from data 
+                        where SecurityID = stock 
+                          and isValid(Return) 
+                          and isValid(NVOL_Normalized_Trade)
+                          and isValid(MarketReturn)
+            
+            if (stockData.rows() < 10) continue
+            
+            Y = stockData.Return
+            // 自变量矩阵: 第一列 NVOL, 第二列 MarketReturn
+            X = matrix(stockData.NVOL_Normalized_Trade, stockData.MarketReturn)
+            
+            // ols(y, x, intercept, mode)
+            // mode=2: 返回完整字典（Coefficient + RegressionStat）
+            regResult = ols(Y, X, true, 2)
+            coeffTable = regResult["Coefficient"]
+            regStats = regResult["RegressionStat"]
+            
+            lambda_val = coeffTable.beta[1]    // NVOL 系数 (index 1)
+            beta_val = coeffTable.beta[2]      // MarketReturn 系数 (index 2)
+            r2_val = regStats.statistics[0]    // R²
+            
+            resultTable.append!(table(
+                [stock] as SecurityID,
+                [lambda_val] as Lambda_Advanced,
+                [beta_val] as Beta_Market,
+                [r2_val] as R2_Advanced
+            ))
+            successCount += 1
+            
+        } catch(ex) {
+            // print("Error: " + ex)
+        }
+    }
+    
+    print("  - 计算成功: " + string(successCount) + " 只")
+    return resultTable
+}
+
+/**
+ * 函数名: calcKyleLambdaOLS_Trade_SquareRoot
+ * 功能: 非线性模型 - 平方根价格冲击模型 (Square Root Law)
+ * 
+ * 理论基础:
+ * - Kyle (1985), Almgren et al. (2005), Bouchaud et al. (2009)
+ * - 大额订单对价格的冲击不是线性的，而是平方根关系
+ * - 经济直觉: 订单越大，边际冲击递减 (市场深度逐层消耗)
+ * 
+ * 模型: Return_t = α + λ × sign(NVOL) × √|NVOL| + ε
+ * 
+ * 其中:
+ * - sign(NVOL): 保留订单流方向 (+1 买压, -1 卖压)
+ * - √|NVOL|: 订单流强度的平方根 (非线性冲击)
+ * - λ: 价格冲击系数 (单位: 每√单位订单流的收益率变化)
+ * 
+ * 优点:
+ * - 符合实证观察: 大单冲击呈现凹函数 (边际递减)
+ * - 更好地拟合极端订单流事件
+ * - 减轻异常值的影响
+ */
+def calcKyleLambdaOLS_Trade_SquareRoot(klineData_Trade){
+    print("\n[函数] calcKyleLambdaOLS_Trade_SquareRoot: 非线性模型 (平方根价格冲击)...")
+    print("  理论: 大额订单冲击呈平方根关系 (边际冲击递减)")
+    print("  回归模型: Return_t = α + λ × sign(NVOL) × √|NVOL| + ε_t")
+    print("  NVOL_sqrt = sign(NVOL_Normalized) × √|NVOL_Normalized|")
+    
+    // 获取所有股票列表
+    stockList = exec distinct SecurityID from klineData_Trade order by SecurityID
+    stockCount = stockList.size()
+    print("  - 待计算股票数: " + string(stockCount))
+    
+    // 初始化结果表
+    resultColNames = `SecurityID`Lambda_SquareRoot`Lambda_StdError_Sqrt`Lambda_tstat_Sqrt`Lambda_pvalue_Sqrt`R2_Sqrt`AdjR2_Sqrt`Observations_Sqrt`Intercept_Sqrt
+    resultColTypes = [SYMBOL, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, INT, DOUBLE]
+    resultTable = table(1:0, resultColNames, resultColTypes)
+    
+    successCount = 0
+    failCount = 0
+    
+    for (stock in stockList) {
+        try {
+            // 提取该股票的数据并计算平方根变换: sign(NVOL) × √|NVOL|
+            stockData = select 
+                Return,
+                iif(NVOL_Normalized_Trade >= 0, sqrt(abs(NVOL_Normalized_Trade)), 0 - sqrt(abs(NVOL_Normalized_Trade))) as NVOL_Sqrt
+            from klineData_Trade 
+            where SecurityID = stock 
+              and isValid(Return) 
+              and isValid(NVOL_Normalized_Trade)
+              and NVOL_Normalized_Trade != 0
+            
+            obsCount = stockData.rows()
+            if (obsCount < 10) {
+                failCount += 1
+                continue
+            }
+            
+            Y = stockData.Return
+            X = stockData.NVOL_Sqrt
+            
+            // 与线性 OLS 版本保持一致：mode=2 返回字典（Coefficient + RegressionStat）
+            regResult = ols(Y, X, true, 2)
+            coeffTable = regResult["Coefficient"]
+            regStats = regResult["RegressionStat"]
+            
+            lambda_sqrt = coeffTable.beta[1]
+            lambda_stderr = coeffTable.stdError[1]
+            lambda_tstat = coeffTable.tstat[1]
+            lambda_pvalue = coeffTable.pvalue[1]
+            intercept = coeffTable.beta[0]
+            r2 = regStats.statistics[0]
+            adjR2 = regStats.statistics[1]
+            
+            resultTable.append!(table(
+                [stock] as SecurityID,
+                [lambda_sqrt] as Lambda_SquareRoot,
+                [lambda_stderr] as Lambda_StdError_Sqrt,
+                [lambda_tstat] as Lambda_tstat_Sqrt,
+                [lambda_pvalue] as Lambda_pvalue_Sqrt,
+                [r2] as R2_Sqrt,
+                [adjR2] as AdjR2_Sqrt,
+                [obsCount] as Observations_Sqrt,
+                [intercept] as Intercept_Sqrt
+            ))
+            
+            successCount += 1
+        } catch(ex) {
+            failCount += 1
+        }
+    }
+    
+    print("  - 计算成功: " + string(successCount) + " 只")
+    print("  - 计算失败: " + string(failCount) + " 只")
+    
+    return resultTable
+}
+
+
+/**
+ * 函数名: calcAmihudIlliquidity
+ * 功能: 计算 Amihud 非流动性比率 (对照指标)
+ * 
+ * 【Amihud (2002) 非流动性比率】
+ * 公式: Amihud_Illiquidity = |Return| / Volume
+ * 
+ * 含义:
+ * - 计算价格收益率的绝对值与成交量的比值
+ * - 衡量单位成交量对价格产生的影响
+ * - 值越大，流动性越差
+ * 
+ * 数据处理:
+ * - Winsorize: 去掉 1% 和 99% 分位数之外的极端值
+ * - 对异常值进行稳健处理，避免极值影响
+ * 
+ * @param klineData 5分钟K线数据 (需要包含 Return 和 Volume 列)
+ * @return 每只股票的 Amihud 非流动性比率 (均值和中位数)
+ */
+def calcAmihudIlliquidity(klineData){
+    print("\n[函数] calcAmihudIlliquidity: 计算 Amihud 非流动性指标...")
+    print("  公式: Amihud_Illiquidity = |Return| / Volume")
+    
+    // ---------------------------------------------------------------------------------
+    // Step 1: 计算即时非流动性指标
+    // ---------------------------------------------------------------------------------
+    print("  [Step 1] 计算即时非流动性指标...")
+    
+    klineWithAmihud = select 
+        SecurityID,
+        BarTime,
+        Return,
+        Volume,
+        // Amihud 即时非流动性: |Return| / Volume
+        iif(Volume > 0, abs(Return) / (Volume * 1.0), NULL) as Amihud_Instant
+    from klineData
+    where isValid(Return) and Volume > 0
+    
+    // ---------------------------------------------------------------------------------
+    // Step 2: 过滤极端值 (Winsorize 处理)
+    // ---------------------------------------------------------------------------------
+    print("  [Step 2] 过滤极端值...")
+    
+    // 计算分位数
+    quantiles = select 
+        SecurityID,
+        percentile(Amihud_Instant, 1) as Amihud_P1,
+        percentile(Amihud_Instant, 99) as Amihud_P99
+    from klineWithAmihud
+    where isValid(Amihud_Instant)
+    group by SecurityID
+    
+    // 连接分位数信息
+    klineWithQuantiles = select 
+        klineWithAmihud.*,
+        quantiles.Amihud_P1,
+        quantiles.Amihud_P99
+    from lj(klineWithAmihud, quantiles, `SecurityID)
+    
+    // ---------------------------------------------------------------------------------
+    // Step 3: 聚合计算每只股票的非流动性
+    // ---------------------------------------------------------------------------------
+    print("  [Step 3] 聚合统计...")
+    
+    resultTable = select 
+        SecurityID,
+        // Amihud 非流动性均值 (Winsorized)
+        avg(iif(Amihud_Instant >= Amihud_P1 and Amihud_Instant <= Amihud_P99, Amihud_Instant, NULL)) as Amihud_Illiquidity,
+        // Amihud 非流动性中位数 (更稳健)
+        med(iif(Amihud_Instant >= Amihud_P1 and Amihud_Instant <= Amihud_P99, Amihud_Instant, NULL)) as Amihud_Illiquidity_Median,
+        // Amihud 非流动性标准差
+        std(iif(Amihud_Instant >= Amihud_P1 and Amihud_Instant <= Amihud_P99, Amihud_Instant, NULL)) as Amihud_Illiquidity_Std,
+        // 有效观测数
+        count(iif(Amihud_Instant >= Amihud_P1 and Amihud_Instant <= Amihud_P99, Amihud_Instant, NULL)) as Amihud_Observations
+    from klineWithQuantiles
+    where isValid(Amihud_Instant)
+    group by SecurityID
+    order by SecurityID
+    
+    stockCount = exec count(*) from resultTable
+    print("  - 计算完成股票数: " + string(stockCount))
+    
+    // 输出统计摘要
+    avgAmihud = exec avg(Amihud_Illiquidity) from resultTable where isValid(Amihud_Illiquidity)
+    medAmihud = exec med(Amihud_Illiquidity) from resultTable where isValid(Amihud_Illiquidity)
+    print("  - Amihud 均值: " + string(avgAmihud[0]))
+    print("  - Amihud 中位数: " + string(medAmihud[0]))
+    
+    return resultTable
+}
+
+
+/**
+ * 函数名: calcKyleLambdaOLS_LR_Classic
+ * 功能: 使用 OLS 回归估计 Kyle's λ (基于经典 Lee-Ready 规则估计的 NVOL)
+ * 
+ * 【Lee-Ready (1991) 经典规则】
+ * 用成交价与买卖报价中点比较来判断主动方向:
+ * - 成交价 > (Bid+Ask)/2 (中点)  → 主动买 (买方吃卖方挂单)
+ * - 成交价 < (Bid+Ask)/2 (中点)  → 主动卖 (卖方吃买方挂单)
+ * - 成交价 = 中点 → 使用 Tick Test: 比较与前一笔成交价
+ * 
+ * 模型 (符合 Aldridge 2012 公式7): 
+ *   Return_t = α + λ × NVOL_Normalized_t + ε_t
+ * 
+ * 其中 NVOL_Normalized = (主动买 - 主动卖) / Volume (标准化, 基于 Lee-Ready 判断)
+ * - λ: 标准化订单流不平衡增加1单位时的收益率变化
+ * 
+ * 与 OLS_Trade 的区别:
+ * - OLS_Trade: 使用逐笔成交数据 (mdl_4_24_0)，根据订单号判断主动方
+ * - OLS_LR_Classic: 使用 Level-2 快照数据，根据成交价与中点价比较判断主动方
+ * 
+ * @param klineData_LR_Classic 使用 Lee-Ready 规则的5分钟K线数据
+ * @return 每只股票的 Kyle's λ (OLS版本，Lee-Ready 规则)
+ */
+def calcKyleLambdaOLS_LR_Classic(klineData_LR_Classic){
+    print("\n[函数] calcKyleLambdaOLS_LR_Classic: 计算 Aldridge (2012) OLS版 λ (Lee-Ready 经典规则)...")
+    print("  回归模型: Return_t = α + λ × NVOL_Normalized_LR_Classic + ε_t")
+    print("  NVOL_Normalized = (Lee-Ready主动买 - Lee-Ready主动卖) / 总成交量")
+    print("  λ 含义: 标准化订单流不平衡增加1单位时的收益率变化")
+    
+    stockList = exec distinct SecurityID from klineData_LR_Classic order by SecurityID
+    stockCount = stockList.size()
+    print("  - 待计算股票数: " + string(stockCount))
+    
+    resultColNames = `SecurityID`Kyle_Lambda_OLS_LR_Classic`Lambda_StdError_LR_Classic`Lambda_tstat_LR_Classic`Lambda_pvalue_LR_Classic`R2_LR_Classic`AdjR2_LR_Classic`Observations_LR_Classic`Intercept_LR_Classic
+    resultColTypes = [SYMBOL, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, INT, DOUBLE]
+    resultTable = table(1:0, resultColNames, resultColTypes)
+    
+    successCount = 0
+    failCount = 0
+    
+    for (stock in stockList) {
+        try {
+            // 提取该股票的数据（使用标准化 NVOL）
+            stockData = select Return, NVOL_Normalized_LR_Classic from klineData_LR_Classic 
+                        where SecurityID = stock 
+                          and isValid(Return) 
+                          and isValid(NVOL_Normalized_LR_Classic)
+                          and NVOL_Normalized_LR_Classic != 0
+            
+            obsCount = stockData.rows()
+            
+            if (obsCount < 10) {
+                failCount += 1
+                continue
+            }
+            
+            Y = stockData.Return
+            X = stockData.NVOL_Normalized_LR_Classic  // 标准化订单流不平衡 (-1 到 1)
+            
+            regResult = ols(Y, X, true, 2)
+            
+            coeffTable = regResult["Coefficient"]
+            regStats = regResult["RegressionStat"]
+            
+            lambda_value = coeffTable.beta[1]
+            stdError = coeffTable.stdError[1]
+            tstat = coeffTable.tstat[1]
+            pvalue = coeffTable.pvalue[1]
+            intercept = coeffTable.beta[0]
+            R2 = regStats.statistics[0]
+            AdjR2 = regStats.statistics[1]
+            
+            resultTable.append!(table([stock] as SecurityID, 
+                                      [lambda_value] as Kyle_Lambda_OLS_LR_Classic,
+                                      [stdError] as Lambda_StdError_LR_Classic,
+                                      [tstat] as Lambda_tstat_LR_Classic,
+                                      [pvalue] as Lambda_pvalue_LR_Classic,
+                                      [R2] as R2_LR_Classic,
+                                      [AdjR2] as AdjR2_LR_Classic,
+                                      [obsCount] as Observations_LR_Classic,
+                                      [intercept] as Intercept_LR_Classic))
+            
+            successCount += 1
+            
+        } catch(ex) {
+            failCount += 1
+        }
+    }
+    
+    print("  - 计算成功: " + string(successCount) + " 只")
+    print("  - 计算失败: " + string(failCount) + " 只")
+    
+    return resultTable
+}
+
+
+// ===================================================================================================
+// 第五部分: 合并结果 & 输出
+// ===================================================================================================
+
+/**
+ * 函数名: mergeAndExportResults_V2
+ * 功能: 合并五种结果 (理论版、OLS-LR版、OLS-Trade版、OLS-LR-Classic版、Amihud流动性指标)，并输出
+ * 
+ * @param theoreticalResult Kyle (1985) 理论版结果
+ * @param olsResult_LR Aldridge (2012) OLS 方法结果 (挂单量方式)
+ * @param olsResult_Trade Aldridge (2012) OLS 方法结果 (逐笔成交数据)
+ * @param olsResult_LR_Classic Aldridge (2012) OLS 方法结果 (Lee-Ready 经典规则)
+ * @param amihudResult Amihud 非流动性指标
+ * @param calDate 计算日期
+ * @param verbose 是否输出详细信息 (默认true)
+ * @return 合并后的结果表
+ */
+def mergeAndExportResults_V2(theoreticalResult, olsResult_LR, olsResult_Trade, olsResult_LR_Classic, olsResult_Trade_Advanced, olsResult_Trade_SquareRoot, amihudResult, calDate, verbose=true){
+    if (verbose) { print("\n[函数] mergeAndExportResults_V2: 合并七种方法的结果...") }
+    
+    // 调试: 打印各表行数
+    if (verbose) {
+        print("  - theoreticalResult 行数: " + string(rows(theoreticalResult)))
+        print("  - olsResult_LR 行数: " + string(rows(olsResult_LR)))
+        print("  - olsResult_Trade 行数: " + string(rows(olsResult_Trade)))
+        print("  - olsResult_Trade_Advanced 行数: " + string(rows(olsResult_Trade_Advanced)))
+        print("  - olsResult_Trade_SquareRoot 行数: " + string(rows(olsResult_Trade_SquareRoot)))
+        print("  - olsResult_LR_Classic 行数: " + string(rows(olsResult_LR_Classic)))
+        print("  - amihudResult 行数: " + string(rows(amihudResult)))
+    }
+    
+    // 获取所有股票ID的并集
+    allStocks1 = exec distinct SecurityID from theoreticalResult
+    allStocks2 = exec distinct SecurityID from olsResult_LR  
+    allStocks3 = exec distinct SecurityID from olsResult_Trade
+    allStocks4 = exec distinct SecurityID from olsResult_LR_Classic
+    allStocks5 = exec distinct SecurityID from olsResult_Trade_Advanced
+    allStocks6 = exec distinct SecurityID from olsResult_Trade_SquareRoot
+    allStocks7 = exec distinct SecurityID from amihudResult
+    allStocks = distinct(allStocks1.join(allStocks2).join(allStocks3).join(allStocks4).join(allStocks5).join(allStocks6).join(allStocks7))
+    if (verbose) { print("  - 所有股票并集数量: " + string(size(allStocks))) }
+    
+    // 创建基础表
+    baseTable = table(allStocks as SecurityID)
+    
+    // 重命名 theoreticalResult 的列
+    theoryRenamed = select 
+        SecurityID,
+        Kyle_Lambda_Theoretical_V1 as Kyle1985_Lambda_V1,
+        Kyle_Lambda_Theoretical_V2 as Kyle1985_Lambda_V2,
+        Kyle_Lambda_Theoretical_V3 as Kyle1985_Lambda_V3,
+        Sigma0_5min as Kyle1985_Sigma0,
+        Sigma0_Return as Kyle1985_Sigma0_Return,
+        SigmaU2_OrderFlow as Kyle1985_SigmaU2,
+        InfoAsymmetry as Kyle1985_InfoAsymmetry,
+        NoiseTradeIntensity as Kyle1985_NoiseIntensity
+    from theoreticalResult
+    
+    // 逐步左连接
+    step1 = lj(baseTable, theoryRenamed, `SecurityID)
+    if (verbose) { print("  - step1 (base + theory) 行数: " + string(rows(step1))) }
+    
+    step2 = lj(step1, olsResult_LR, `SecurityID)
+    if (verbose) { print("  - step2 (+ ols_LR) 行数: " + string(rows(step2))) }
+    
+    step3 = lj(step2, olsResult_Trade, `SecurityID)
+    if (verbose) { print("  - step3 (+ ols_Trade) 行数: " + string(rows(step3))) }
+    
+    step4 = lj(step3, olsResult_Trade_Advanced, `SecurityID)
+    if (verbose) { print("  - step4 (+ ols_Trade_Advanced) 行数: " + string(rows(step4))) }
+    
+    step5 = lj(step4, olsResult_Trade_SquareRoot, `SecurityID)
+    if (verbose) { print("  - step5 (+ ols_Trade_SquareRoot) 行数: " + string(rows(step5))) }
+    
+    step6 = lj(step5, olsResult_LR_Classic, `SecurityID)
+    if (verbose) { print("  - step6 (+ ols_LR_Classic) 行数: " + string(rows(step6))) }
+    
+    step7 = lj(step6, amihudResult, `SecurityID)
+    if (verbose) { print("  - step7 (+ amihud) 行数: " + string(rows(step7))) }
+    
+    // 选择最终列顺序
+    mergedResult = select 
+        SecurityID,
+        // Kyle (1985) 理论版
+        Kyle1985_Lambda_V1,
+        Kyle1985_Lambda_V2,
+        Kyle1985_Lambda_V3,
+        Kyle1985_Sigma0,
+        Kyle1985_Sigma0_Return,
+        Kyle1985_SigmaU2,
+        Kyle1985_InfoAsymmetry,
+        Kyle1985_NoiseIntensity,
+        // Aldridge (2012) OLS版 - 挂单量方式
+        Kyle_Lambda_OLS_LR as Aldridge_Lambda_OLS_LR,
+        Lambda_StdError_LR as OLS_StdError_LR,
+        Lambda_tstat_LR as OLS_tstat_LR,
+        Lambda_pvalue_LR as OLS_pvalue_LR,
+        R2_LR as OLS_R2_LR,
+        Observations_LR as OLS_Observations_LR,
+        // Aldridge (2012) OLS版 - 逐笔成交数据 (订单号判断)
+        Kyle_Lambda_OLS_Trade as Aldridge_Lambda_OLS_Trade,
+        Lambda_StdError_Trade as OLS_StdError_Trade,
+        Lambda_tstat_Trade as OLS_tstat_Trade,
+        Lambda_pvalue_Trade as OLS_pvalue_Trade,
+        R2_Trade as OLS_R2_Trade,
+        Observations_Trade as OLS_Observations_Trade,
+        // 改进版 OLS (控制市场收益率)
+        Lambda_Advanced as Aldridge_Lambda_Advanced,
+        Beta_Market as Market_Beta,
+        R2_Advanced as OLS_R2_Advanced,
+        // 非线性模型 (平方根价格冲击)
+        Lambda_SquareRoot as Aldridge_Lambda_SquareRoot,
+        Lambda_StdError_Sqrt as OLS_StdError_Sqrt,
+        Lambda_tstat_Sqrt as OLS_tstat_Sqrt,
+        Lambda_pvalue_Sqrt as OLS_pvalue_Sqrt,
+        R2_Sqrt as OLS_R2_Sqrt,
+        Observations_Sqrt as OLS_Observations_Sqrt,
+        // Aldridge (2012) OLS版 - Lee-Ready 经典规则 (快照数据)
+        Kyle_Lambda_OLS_LR_Classic as Aldridge_Lambda_OLS_LR_Classic,
+        Lambda_StdError_LR_Classic as OLS_StdError_LR_Classic,
+        Lambda_tstat_LR_Classic as OLS_tstat_LR_Classic,
+        Lambda_pvalue_LR_Classic as OLS_pvalue_LR_Classic,
+        R2_LR_Classic as OLS_R2_LR_Classic,
+        Observations_LR_Classic as OLS_Observations_LR_Classic,
+        // Amihud (2002) 非流动性指标
+        Amihud_Illiquidity,
+        Amihud_Illiquidity_Median,
+        Amihud_Illiquidity_Std
+    from step7
+    order by SecurityID
+    
+    // 输出统计摘要 (仅在 verbose 模式下)
+    if (verbose) {
+        print("\n================================================================================")
+        print("【结果摘要】")
+        print("================================================================================")
+        
+        stockCount = exec count(*) from mergedResult
+        print("总股票数: " + string(stockCount))
+        
+        // Kyle (1985) 理论版 λ 统计
+        avgTheory = exec avg(Kyle1985_Lambda_V3) from mergedResult where isValid(Kyle1985_Lambda_V3)
+        medTheory = exec med(Kyle1985_Lambda_V3) from mergedResult where isValid(Kyle1985_Lambda_V3)
+        print("\nKyle's λ (Kyle 1985 理论版, λ = sqrt(Σ_0/σ_u^2)):")
+        print("  - 均值: " + string(avgTheory[0]))
+        print("  - 中位数: " + string(medTheory[0]))
+        
+        // Aldridge OLS - 挂单量方式
+        avgOLS_LR = exec avg(Aldridge_Lambda_OLS_LR) from mergedResult where isValid(Aldridge_Lambda_OLS_LR)
+        medOLS_LR = exec med(Aldridge_Lambda_OLS_LR) from mergedResult where isValid(Aldridge_Lambda_OLS_LR)
+        print("\nKyle's λ (Aldridge 2012 OLS版, 挂单量方式):")
+        print("  - 均值: " + string(avgOLS_LR[0]))
+        print("  - 中位数: " + string(medOLS_LR[0]))
+        
+        // Aldridge OLS - 逐笔成交
+        avgOLS_Trade = exec avg(Aldridge_Lambda_OLS_Trade) from mergedResult where isValid(Aldridge_Lambda_OLS_Trade)
+        medOLS_Trade = exec med(Aldridge_Lambda_OLS_Trade) from mergedResult where isValid(Aldridge_Lambda_OLS_Trade)
+        print("\nKyle's λ (Aldridge 2012 OLS版, 逐笔成交数据):")
+        print("  - 均值: " + string(avgOLS_Trade[0]))
+        print("  - 中位数: " + string(medOLS_Trade[0]))
+        
+        // Aldridge OLS - Lee-Ready 经典规则
+        avgOLS_LR_Classic = exec avg(Aldridge_Lambda_OLS_LR_Classic) from mergedResult where isValid(Aldridge_Lambda_OLS_LR_Classic)
+        medOLS_LR_Classic = exec med(Aldridge_Lambda_OLS_LR_Classic) from mergedResult where isValid(Aldridge_Lambda_OLS_LR_Classic)
+        print("\nKyle's λ (Aldridge 2012 OLS版, Lee-Ready 经典规则):")
+        print("  - 均值: " + string(avgOLS_LR_Classic[0]))
+        print("  - 中位数: " + string(medOLS_LR_Classic[0]))
+        
+        // ================================================================================
+        // 输出每种方法 λ 最小的20支股票 (流动性最好)
+        // ================================================================================
+        print("\n================================================================================")
+        print("【各方法 λ 最小的20支股票 (流动性最好)】")
+        print("================================================================================")
+        
+        // 1. Kyle (1985) 理论版 λ 最小的20支
+        print("\n┌─────────────────────────────────────────────────────────────────────────────┐")
+        print("│ Kyle (1985) 理论版 λ 最小的20支股票                                          │")
+        print("└─────────────────────────────────────────────────────────────────────────────┘")
+        top20_Theory = select SecurityID, Kyle1985_Lambda_V3 as Lambda 
+                       from mergedResult 
+                       where isValid(Kyle1985_Lambda_V3) and Kyle1985_Lambda_V3 > 0
+                       order by Kyle1985_Lambda_V3 asc 
+                       limit 20
+        print(top20_Theory)
+        
+        // 2. Aldridge OLS版 (挂单量方式) λ 最小的20支
+        print("\n┌─────────────────────────────────────────────────────────────────────────────┐")
+        print("│ Aldridge OLS版 (挂单量方式) λ 最小的20支股票                              │")
+        print("└─────────────────────────────────────────────────────────────────────────────┘")
+        top20_OLS_LR = select SecurityID, Aldridge_Lambda_OLS_LR as Lambda, OLS_R2_LR as R2
+                       from mergedResult 
+                       where isValid(Aldridge_Lambda_OLS_LR) and Aldridge_Lambda_OLS_LR > 0
+                       order by Aldridge_Lambda_OLS_LR asc 
+                       limit 20
+        print(top20_OLS_LR)
+        
+        // 3. Aldridge OLS版 (逐笔成交) λ 最小的20支
+        print("\n┌─────────────────────────────────────────────────────────────────────────────┐")
+        print("│ Aldridge OLS版 (逐笔成交数据) λ 最小的20支股票                               │")
+        print("└─────────────────────────────────────────────────────────────────────────────┘")
+        top20_OLS_Trade = select SecurityID, Aldridge_Lambda_OLS_Trade as Lambda, OLS_R2_Trade as R2
+                          from mergedResult 
+                          where isValid(Aldridge_Lambda_OLS_Trade) and Aldridge_Lambda_OLS_Trade > 0
+                          order by Aldridge_Lambda_OLS_Trade asc 
+                          limit 20
+        print(top20_OLS_Trade)
+        
+        // 4. Aldridge OLS版 (Lee-Ready 经典规则) λ 最小的20支
+        print("\n┌─────────────────────────────────────────────────────────────────────────────┐")
+        print("│ Aldridge OLS版 (Lee-Ready 经典规则) λ 最小的20支股票                         │")
+        print("└─────────────────────────────────────────────────────────────────────────────┘")
+        top20_OLS_LR_Classic = select SecurityID, Aldridge_Lambda_OLS_LR_Classic as Lambda, OLS_R2_LR_Classic as R2
+                               from mergedResult 
+                               where isValid(Aldridge_Lambda_OLS_LR_Classic) and Aldridge_Lambda_OLS_LR_Classic > 0
+                               order by Aldridge_Lambda_OLS_LR_Classic asc 
+                               limit 20
+        print(top20_OLS_LR_Classic)
+        
+        print("\n================================================================================")
+        
+        // 保存结果到 CSV
+        homeDir = getHomeDir()
+        outputPath = homeDir + "/kyle_lambda_results_2300017412_" + string(calDate) + ".csv"
+        
+        try {
+            saveText(mergedResult, outputPath)
+            print("\n结果已保存至: " + outputPath)
+        } catch(ex) {
+            print("\n[警告] 保存 CSV 失败: " + string(ex))
+        }
+    }
+    
+    return mergedResult
+}
+
+
+// ===================================================================================================
+// 第六部分: 主函数 - 一键运行 (支持四种方法，支持单日/多日)
+// ===================================================================================================
+
+/**
+ * 函数名: runKyleLambdaAnalysis_SingleDay
+ * 功能: 单日 Kyle's λ 计算流程 (四种方法) - 内部函数，供多日函数调用
+ *       1. Kyle (1985) 理论版
+ *       2. Aldridge (2012) OLS版 - 挂单量方式 (公式6)
+ *       3. Aldridge (2012) OLS版 - 逐笔成交数据 (公式7, 订单号判断)
+ *       4. Aldridge (2012) OLS版 - Lee-Ready 经典规则 (快照数据估计)
+ * 
+ * @param dbName 数据库名称
+ * @param snapshotTableName 快照表名称 (MarketData)
+ * @param tradeTableName 逐笔成交表名称 (mdl_4_24_0)
+ * @param calDate 计算日期
+ * @param exchange 交易所代码："SH"/"SZ"/"BOTH" (默认"SH")
+ * @param verbose 是否输出详细信息 (默认true)
+ * @return 单日结果表 (包含Date列)
+ */
+def runKyleLambdaAnalysis_SingleDay(dbName, snapshotTableName, tradeTableName, calDate, exchange="SH", verbose=true){
+    if (verbose) {
+        print("\n")
+        print("********************************************************************************")
+        print("* Kyle's λ 计算脚本 V2 (四种方法)")
+        print("* 学号: 2300017412")
+        print("* 计算日期: " + string(calDate))
+        print("********************************************************************************")
+        print("\n")
+        print("【计算方法说明】")
+        print("1. Kyle (1985) 理论版: λ = sqrt(Σ_0 / σ_u^2)")
+        print("")
+        print("2. Aldridge (2012) OLS版: Return_t = α + λ × NVOL_Normalized_t + ε_t")
+        print("   - 方式A【公式6】挂单量: NVOL = AskVol - BidVol (卖一挂单量 - 买一挂单量)")
+        print("   - 方式B【公式7】逐笔成交: NVOL = S_t^a - S_t^b (订单号判断主动买卖)")
+        print("   - 方式C【Lee-Ready】经典规则: 成交价与中点价比较判断主动买卖")
+        print("")
+        // 新增方法说明: 控制市场收益率的回归与平方根回归
+        print("3. Aldridge 改进版 OLS (控制市场收益率): Return_t = α + λ × NVOL_t + β × MarketReturn_t + ε_t")
+        print("   - 说明: 在回归中加入市场收益率作为控制变量，可剔除大盘因子导致的虚高 λ")
+        print("   - 输出列: Aldridge_Lambda_Advanced, Market_Beta, OLS_R2_Advanced")
+        print("4. 非线性平方根回归 (Square Root Law): Return_t = α + λ × sign(NVOL) × sqrt(|NVOL|) + ε_t")
+        print("   - 说明: 捕捉大额订单的非线性冲击，对极端订单流拟合更好")
+        print("   - 输出列: Aldridge_Lambda_SquareRoot, OLS_R2_Sqrt, OLS_Observations_Sqrt")
+
+        print("【NVOL标准化说明】")
+        print("   方式A: NVOL_Normalized = (AskVol - BidVol) / (AskVol + BidVol)")
+        print("   方式B: NVOL_Normalized = (主动买 - 主动卖) / Volume (订单号判断)")
+        print("   方式C: NVOL_Normalized = (LR主动买 - LR主动卖) / Volume (Lee-Ready规则)")
+        print("********************************************************************************")
+        print("\n")
+    } else {
+        print("  [" + string(calDate) + "] 开始计算...")
+    }
+    
+    startTime = now()
+    
+    // Step 1: 获取股票列表
+    if (verbose) { print("【Step 1/8】获取股票列表...") }
+    stockList = getHS300Stocks(dbName, snapshotTableName, calDate, exchange)
+    
+    if (stockList.size() == 0) {
+        print("[错误] 未找到有效股票，请检查日期和数据库")
+        return NULL
+    }
+    
+    // Step 2: 准备5分钟K线数据 - 挂单量方式 (公式6)
+    if (verbose) { print("\n【Step 2/8】准备5分钟K线数据 (挂单量方式)...") }
+    klineData_LR = prepare5MinKlineData_LeeReady(dbName, snapshotTableName, calDate, stockList)
+    
+    if (rows(klineData_LR) == 0) {
+        print("[错误] 挂单量方式 K线数据准备失败")
+        return NULL
+    }
+    
+    // Step 3: 准备5分钟K线数据 - 逐笔成交方式 (订单号判断)
+    if (verbose) { print("\n【Step 3/8】准备5分钟K线数据 (逐笔成交方式)...") }
+    klineData_Trade = prepare5MinKlineData_Trade(dbName, tradeTableName, snapshotTableName, calDate, stockList)
+    
+    // 使用 isVoid() 检查是否为空，或者检查行数
+    hasTradeData = true
+    if (isVoid(klineData_Trade)) {
+        print("  [警告] 逐笔成交数据不可用，将跳过相关计算")
+        hasTradeData = false
+    } else {
+        if (rows(klineData_Trade) == 0) {
+            print("  [警告] 逐笔成交数据为空，将跳过相关计算")
+            hasTradeData = false
+        }
+    }
+    
+    // Step 4: 准备5分钟K线数据 - Lee-Ready 经典规则
+    if (verbose) { print("\n【Step 4/8】准备5分钟K线数据 (Lee-Ready 经典规则)...") }
+    klineData_LR_Classic = prepare5MinKlineData_LeeReady_Classic(dbName, snapshotTableName, calDate, stockList)
+    
+    hasLRClassicData = true
+    if (isVoid(klineData_LR_Classic)) {
+        print("  [警告] Lee-Ready 数据不可用，将跳过相关计算")
+        hasLRClassicData = false
+    } else {
+        if (rows(klineData_LR_Classic) == 0) {
+            print("  [警告] Lee-Ready 数据为空，将跳过相关计算")
+            hasLRClassicData = false
+        }
+    }
+    
+    // Step 5: 计算 Kyle (1985) 理论版 λ
+    // 【重要】使用逐笔成交数据的净订单流 (买单-卖单) 来估计噪声交易方差 σ_u^2
+    if (verbose) { print("\n【Step 5/8】计算 Kyle (1985) 理论版 λ...") }
+    if (hasTradeData) {
+        theoreticalResult = calcKyleLambdaTheoretical(dbName, snapshotTableName, calDate, stockList, klineData_LR, klineData_Trade)
+    } else {
+        // 若无逐笔成交数据，创建空结果表
+        theoreticalResult = table(1:0,
+            `SecurityID`Sigma0_5min`Sigma0_Return`SigmaU2_OrderFlow`DailyRange`NumBars`NumObservations`Kyle_Lambda_Theoretical_V1`Kyle_Lambda_Theoretical_V2`Kyle_Lambda_Theoretical_V3`InfoAsymmetry`NoiseTradeIntensity,
+            [SYMBOL, DOUBLE, DOUBLE, DOUBLE, DOUBLE, INT, INT, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE])
+        print("  - 跳过 (无逐笔成交数据，需要逐笔数据计算净订单流方差)")
+    }
+    
+    // Step 6: 计算 Aldridge OLS版 - 挂单量方式
+    if (verbose) { print("\n【Step 6/8】计算 Aldridge (2012) OLS版 λ (挂单量方式)...") }
+    olsResult_LR = calcKyleLambdaOLS_LeeReady(klineData_LR)
+    
+    // Step 7: 计算 Aldridge OLS版 - 逐笔成交方式
+    if (verbose) { print("\n【Step 7/10】计算 Aldridge (2012) OLS版 λ (逐笔成交方式)...") }
+    if (hasTradeData) {
+        olsResult_Trade = calcKyleLambdaOLS_Trade(klineData_Trade)
+        
+        // Step 7.5: 计算改进版 OLS (控制市场收益率)
+        if (verbose) { print("\n【Step 7.5/10】计算改进版 OLS λ (控制市场收益率)...") }
+        olsResult_Trade_Advanced = calcKyleLambdaOLS_Trade_Advanced(klineData_Trade)
+        
+        // Step 7.6: 计算非线性模型 (平方根价格冲击)
+        if (verbose) { print("\n【Step 7.6/10】计算非线性模型 λ (平方根价格冲击)...") }
+        olsResult_Trade_SquareRoot = calcKyleLambdaOLS_Trade_SquareRoot(klineData_Trade)
+    } else {
+        // 创建空表
+        olsResult_Trade = table(1:0, 
+            `SecurityID`Kyle_Lambda_OLS_Trade`Lambda_StdError_Trade`Lambda_tstat_Trade`Lambda_pvalue_Trade`R2_Trade`AdjR2_Trade`Observations_Trade`Intercept_Trade,
+            [SYMBOL, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, INT, DOUBLE])
+        olsResult_Trade_Advanced = table(1:0, 
+            `SecurityID`Lambda_Advanced`Beta_Market`R2_Advanced,
+            [SYMBOL, DOUBLE, DOUBLE, DOUBLE])
+        olsResult_Trade_SquareRoot = table(1:0, 
+            `SecurityID`Lambda_SquareRoot`Lambda_StdError_Sqrt`Lambda_tstat_Sqrt`Lambda_pvalue_Sqrt`R2_Sqrt`AdjR2_Sqrt`Observations_Sqrt`Intercept_Sqrt,
+            [SYMBOL, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, INT, DOUBLE])
+        print("  - 跳过 (无逐笔成交数据)")
+    }
+    
+    // Step 8: 计算 Aldridge OLS版 - Lee-Ready 经典规则
+    if (verbose) { print("\n【Step 8/8】计算 Aldridge (2012) OLS版 λ (Lee-Ready 经典规则)...") }
+    if (hasLRClassicData) {
+        olsResult_LR_Classic = calcKyleLambdaOLS_LR_Classic(klineData_LR_Classic)
+    } else {
+        // 创建空表
+        olsResult_LR_Classic = table(1:0, 
+            `SecurityID`Kyle_Lambda_OLS_LR_Classic`Lambda_StdError_LR_Classic`Lambda_tstat_LR_Classic`Lambda_pvalue_LR_Classic`R2_LR_Classic`AdjR2_LR_Classic`Observations_LR_Classic`Intercept_LR_Classic,
+            [SYMBOL, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, INT, DOUBLE])
+        print("  - 跳过 (无 Lee-Ready 数据)")
+    }
+    
+    // Step 9: 计算 Amihud 非流动性指标
+    if (verbose) { print("\n【Step 9/9】计算 Amihud 非流动性指标...") }
+    amihudResult = calcAmihudIlliquidity(klineData_LR)
+    
+    // 合并结果
+    if (verbose) { print("\n【合并结果】...") }
+    finalResult = mergeAndExportResults_V2(theoreticalResult, olsResult_LR, olsResult_Trade, olsResult_LR_Classic, olsResult_Trade_Advanced, olsResult_Trade_SquareRoot, amihudResult, calDate, verbose)
+    
+    // 添加日期列
+    update finalResult set Date = calDate
+    
+    endTime = now()
+    totalTime = endTime - startTime
+    
+    if (verbose) {
+        print("\n")
+        print("********************************************************************************")
+        print("* 计算完成!")
+        print("* 总耗时: " + string(totalTime) + " 毫秒")
+        print("********************************************************************************")
+        print("\n")
+    } else {
+        stockCount = exec count(*) from finalResult
+        print("  [" + string(calDate) + "] 完成! 股票数: " + string(stockCount) + ", 耗时: " + string(totalTime) + "ms")
+    }
+    
+    return finalResult
+}
+
+
+/**
+ * 函数名: runKyleLambdaAnalysis_MultiDay
+ * 功能: 多日 Kyle's λ 计算流程 - 遍历日期区间内所有交易日
+ * 
+ * @param dbName 数据库名称
+ * @param snapshotTableName 快照表名称 (MarketData)
+ * @param tradeTableName 逐笔成交表名称 (mdl_4_24_0)
+ * @param startDate 开始日期
+ * @param endDate 结束日期
+ * @param exchange 交易所代码："SH"/"SZ"/"BOTH" (默认"SH")
+ * @return 所有交易日的合并结果表
+ */
+def runKyleLambdaAnalysis_MultiDay(dbName, snapshotTableName, tradeTableName, startDate, endDate, exchange="SH"){
+    print("\n")
+    print("********************************************************************************")
+    print("* Kyle's λ 计算脚本 V2 - 多日批量计算")
+    print("* 学号: 2300017412")
+    print("* 日期范围: " + string(startDate) + " 至 " + string(endDate))
+    print("********************************************************************************")
+    print("\n")
+    
+    totalStartTime = now()
+    
+    // Step 1: 获取交易日列表
+    print("【Step 1】获取交易日列表...")
+    tradingDays = getTradingDays(dbName, snapshotTableName, startDate, endDate)
+    
+    dayCount = tradingDays.size()
+    if (dayCount == 0) {
+        print("[错误] 日期范围内无交易日数据")
+        return NULL
+    }
+    
+    print("\n")
+    print("================================================================================")
+    print("【开始批量计算】共 " + string(dayCount) + " 个交易日")
+    print("================================================================================")
+    print("\n")
+    
+    // 初始化结果表 (用于存储所有日期的结果)
+    allResults = NULL
+    successDays = 0
+    failDays = 0
+    
+    // Step 2: 遍历每个交易日进行计算
+    for (i in 0..(dayCount-1)) {
+        calDate = tradingDays[i]
+        print("\n【" + string(i+1) + "/" + string(dayCount) + "】处理日期: " + string(calDate))
+        
+        try {
+            // 调用单日计算函数 (verbose=false 减少输出)
+            dayResult = runKyleLambdaAnalysis_SingleDay(dbName, snapshotTableName, tradeTableName, calDate, exchange, false)
+            
+            if (!isVoid(dayResult) and rows(dayResult) > 0) {
+                // 合并到总结果
+                if (isVoid(allResults)) {
+                    allResults = dayResult
+                } else {
+                    allResults.append!(dayResult)
+                }
+                successDays += 1
+            } else {
+                print("  [警告] 日期 " + string(calDate) + " 无有效结果")
+                failDays += 1
+            }
+        } catch(ex) {
+            print("  [错误] 日期 " + string(calDate) + " 计算失败: " + string(ex))
+            failDays += 1
+        }
+    }
+    
+    totalEndTime = now()
+    totalTime = totalEndTime - totalStartTime
+    
+    print("\n")
+    print("================================================================================")
+    print("【批量计算完成】")
+    print("================================================================================")
+    print("  - 总交易日数: " + string(dayCount))
+    print("  - 成功计算: " + string(successDays) + " 天")
+    print("  - 失败计算: " + string(failDays) + " 天")
+    print("  - 总耗时: " + string(totalTime) + " 毫秒")
+    
+    if (!isVoid(allResults)) {
+        totalRows = exec count(*) from allResults
+        totalStocks = exec count(distinct SecurityID) from allResults
+        print("  - 总记录数: " + string(totalRows))
+        print("  - 股票数: " + string(totalStocks))
+        
+        // 保存结果到 CSV
+        homeDir = getHomeDir()
+        outputPath = homeDir + "/kyle_lambda_results_2300017412_" + string(startDate) + "_to_" + string(endDate) + ".csv"
+        
+        try {
+            saveText(allResults, outputPath)
+            print("\n结果已保存至: " + outputPath)
+        } catch(ex) {
+            print("\n[警告] 保存 CSV 失败: " + string(ex))
+        }
+        
+        // 输出统计摘要
+        print("\n")
+        print("================================================================================")
+        print("【结果摘要】")
+        print("================================================================================")
+        
+        // 按日期统计 λ 均值
+        print("\n【各方法 λ 日均值统计】")
+        dailyStats = select 
+            Date,
+            avg(Kyle1985_Lambda_V3) as Avg_Kyle1985,
+            avg(Aldridge_Lambda_OLS_LR) as Avg_OLS_LR,
+            avg(Aldridge_Lambda_OLS_Trade) as Avg_OLS_Trade,
+            avg(Aldridge_Lambda_OLS_LR_Classic) as Avg_OLS_LR_Classic,
+            count(*) as StockCount
+        from allResults
+        group by Date
+        order by Date
+        
+        print(dailyStats)
+        
+        // 总体统计
+        print("\n【总体统计】")
+        overallStats = select 
+            avg(Kyle1985_Lambda_V3) as Mean_Kyle1985,
+            med(Kyle1985_Lambda_V3) as Median_Kyle1985,
+            avg(Aldridge_Lambda_OLS_LR) as Mean_OLS_LR,
+            med(Aldridge_Lambda_OLS_LR) as Median_OLS_LR,
+            avg(Aldridge_Lambda_OLS_Trade) as Mean_OLS_Trade,
+            med(Aldridge_Lambda_OLS_Trade) as Median_OLS_Trade,
+            avg(Aldridge_Lambda_OLS_LR_Classic) as Mean_OLS_LR_Classic,
+            med(Aldridge_Lambda_OLS_LR_Classic) as Median_OLS_LR_Classic
+        from allResults
+        
+        print(overallStats)
+    }
+    
+    print("\n")
+    print("********************************************************************************")
+    print("* 批量计算完成!")
+    print("********************************************************************************")
+    print("\n")
+    
+    return allResults
+}
+
+
+/**
+ * 函数名: runKyleLambdaAnalysis (兼容函数)
+ * 功能: 根据参数自动选择单日或多日计算
+ * 
+ * @param dbName 数据库名称
+ * @param snapshotTableName 快照表名称
+ * @param tradeTableName 逐笔成交表名称
+ * @param startDate 开始日期
+ * @param endDate 结束日期 (可选，若不提供则为单日计算)
+ * @param exchange 交易所代码："SH"/"SZ"/"BOTH" (默认"SH")
+ * @return 结果表
+ */
+def runKyleLambdaAnalysis(dbName, snapshotTableName, tradeTableName, startDate, endDate=NULL, exchange="SH"){
+    if (isNull(endDate) or endDate == startDate) {
+        // 单日计算
+        return runKyleLambdaAnalysis_SingleDay(dbName, snapshotTableName, tradeTableName, startDate, exchange, true)
+    } else {
+        // 多日计算
+        return runKyleLambdaAnalysis_MultiDay(dbName, snapshotTableName, tradeTableName, startDate, endDate, exchange)
+    }
+}
+
+
+// ===================================================================================================
+// 第七部分: 执行脚本 - 支持双交易所计算
+// ===================================================================================================
+
+print("================================================================================")
+print("Kyle's λ 流动性指标计算 V2 - 四种方法对比（支持沪深双市）")
+print("================================================================================")
+print("")
+print("【理论背景】")
+print("Kyle (1985) 模型: λ 衡量价格对订单流的敏感度，是市场深度的倒数")
+print("  - λ 越大 → 单位订单流引起的价格变化越大 → 流动性越差")
+print("  - λ 越小 → 市场能够吸收更多订单而价格变化小 → 流动性越好")
+print("")
+print("【NVOL 定义】订单流不平衡 (买压 - 卖压):")
+print("  NVOL_t = S_t^a - S_t^b = 主动买成交量 - 主动卖成交量")
+print("  - S_t^a: 在最优卖价(Ask)执行的成交量 = 市场买单 (主动买)")
+print("  - S_t^b: 在最优买价(Bid)执行的成交量 = 市场卖单 (主动卖)")
+print("  - NVOL > 0 → 买压 > 卖压 → 价格上涨 → λ > 0")
+print("  - NVOL < 0 → 卖压 > 买压 → 价格下跌 → λ > 0")
+print("")
+print("【三种 NVOL 计算方式】")
+print("┌─────────────────────────────────────────────────────────────────────────────┐")
+print("│ 方式A【公式(6)】买一/卖一挂单量 (基于 Level-2 买卖盘数据)                   │")
+print("│   - NVOL = AskVolume1 - BidVolume1 (卖一挂单量 - 买一挂单量)                │")
+print("│   - NVOL_Normalized = NVOL / (AskVolume1 + BidVolume1) (范围: -1 到 1)      │")
+print("│   - 经济含义: 卖一挂单多 → 卖方提供流动性 → 买方可轻松成交 → 价格上涨      │")
+print("├─────────────────────────────────────────────────────────────────────────────┤")
+print("│ 方式B【公式(7)】逐笔成交 (基于 mdl_4_24_0 逐笔成交数据)                     │")
+print("│   - 订单号大的是晚到的主动方 (主动去吃对手盘)                              │")
+print("│   - NVOL = S_t^a - S_t^b = 主动买成交量 - 主动卖成交量                     │")
+print("│   - 经济含义: 主动买多 → 买方急切 → 价格上涨                               │")
+print("├─────────────────────────────────────────────────────────────────────────────┤")
+print("│ 方式C【Lee-Ready】经典规则 (基于 Level-2 快照数据估计)                      │")
+print("│   - 成交价 > 中点价 (Bid+Ask)/2 → 主动买                                   │")
+print("│   - 成交价 < 中点价 → 主动卖                                               │")
+print("│   - 成交价 = 中点价 → Tick Test (与前一价比较)                             │")
+print("│   - 不需要逐笔成交数据，仅用快照数据即可估计主动买卖                       │")
+print("└─────────────────────────────────────────────────────────────────────────────┘")
+print("================================================================================")
+print("")
+
+// ===================================================================================================
+// 【参数配置】可修改以选择单交易所或双交易所
+// ===================================================================================================
+
+// 交易所选择: "SH"（上交所）, "SZ"（深交所）, "BOTH"（同时计算沪深两市）
+exchangeMode = "BOTH"
+
+// 上交所参数配置
+dbName_SH = "dfs://sh_level2_1"
+snapshotTableName_SH = "MarketData"
+tradeTableName_SH = "mdl_4_24_0"
+
+// 深交所参数配置
+dbName_SZ = "dfs://sz_level2_1"
+snapshotTableName_SZ = "mdl_6_28_0"
+tradeTableName_SZ = "mdl_6_36_0"
+
+// ===================================================================================================
+// 【使用方式说明】
+// 1. 单日计算: 只设置 startDate，endDate 设为 NULL 或与 startDate 相同
+//    startDate = 2025.07.22
+//    endDate = NULL  // 或 endDate = startDate
+// 
+// 2. 多日计算: 设置 startDate 和 endDate 为不同日期
+//    startDate = 2025.07.20
+//    endDate = 2025.07.25
+//
+// 3. 交易所选择: 
+//    exchangeMode = "SH"    // 仅上交所
+//    exchangeMode = "SZ"    // 仅深交所
+//    exchangeMode = "BOTH"  // 沪深合并（推荐）
+// ===================================================================================================
+
+// 日期参数配置 (修改这里切换单日/多日模式)
+startDate = 2024.09.01
+endDate = 2024.09.30  // 设为与 startDate 相同则为单日计算，设为不同日期则为多日计算
+
+// 执行计算
+print("【开始计算】")
+print("交易所模式: " + exchangeMode)
+if (exchangeMode == "SH") {
+    print("数据库: " + dbName_SH + " (上交所)")
+    print("快照数据表: " + snapshotTableName_SH)
+    print("逐笔成交表: " + tradeTableName_SH)
+} else if (exchangeMode == "SZ") {
+    print("数据库: " + dbName_SZ + " (深交所)")
+    print("快照数据表: " + snapshotTableName_SZ)
+    print("逐笔成交表: " + tradeTableName_SZ)
+} else {
+    print("数据库: " + dbName_SH + " (上交所) + " + dbName_SZ + " (深交所)")
+    print("将分别计算两个交易所并合并结果")
+}
+if (endDate == startDate or isNull(endDate)) {
+    print("计算日期: " + string(startDate) + " (单日模式)")
+} else {
+    print("计算日期: " + string(startDate) + " 至 " + string(endDate) + " (多日模式)")
+}
+print("")
+
+// 根据交易所模式执行计算
+if (exchangeMode == "SH") {
+    // 仅上交所
+    timer lambdaResult = runKyleLambdaAnalysis(dbName_SH, snapshotTableName_SH, tradeTableName_SH, startDate, endDate, "SH")
+} else if (exchangeMode == "SZ") {
+    // 仅深交所
+    timer lambdaResult = runKyleLambdaAnalysis(dbName_SZ, snapshotTableName_SZ, tradeTableName_SZ, startDate, endDate, "SZ")
+} else {
+    // 双交易所模式：分别计算后合并
+    print("================================================================================")
+    print("【步骤 1/2】计算上交所...")
+    print("================================================================================")
+    timer lambdaResult_SH = runKyleLambdaAnalysis(dbName_SH, snapshotTableName_SH, tradeTableName_SH, startDate, endDate, "SH")
+    
+    print("\n")
+    print("================================================================================")
+    print("【步骤 2/2】计算深交所...")
+    print("================================================================================")
+    timer lambdaResult_SZ = runKyleLambdaAnalysis(dbName_SZ, snapshotTableName_SZ, tradeTableName_SZ, startDate, endDate, "SZ")
+    
+    // 合并结果
+    print("\n")
+    print("================================================================================")
+    print("【合并沪深结果】")
+    print("================================================================================")
+    if (!isVoid(lambdaResult_SH) and !isVoid(lambdaResult_SZ)) {
+        lambdaResult = lambdaResult_SH.unionAll(lambdaResult_SZ)
+        shCount = rows(lambdaResult_SH)
+        szCount = rows(lambdaResult_SZ)
+        totalCount = rows(lambdaResult)
+        print("上交所记录数: " + string(shCount))
+        print("深交所记录数: " + string(szCount))
+        print("合并后总记录数: " + string(totalCount))
+    } else if (!isVoid(lambdaResult_SH)) {
+        lambdaResult = lambdaResult_SH
+        print("[警告] 仅上交所有结果")
+    } else if (!isVoid(lambdaResult_SZ)) {
+        lambdaResult = lambdaResult_SZ
+        print("[警告] 仅深交所有结果")
+    } else {
+        lambdaResult = NULL
+        print("[错误] 两个交易所均无结果")
+    }
+}
+
+// 显示结果预览
+if (!isVoid(lambdaResult) and rows(lambdaResult) > 0) {
+    print("\n【结果预览】前20只股票 (四种λ对比): 数据保存在变量 preview 中")
+    
+    // 添加交易所标识列
+    lambdaResult_withExchange = select *, 
+        iif(SecurityID like "6%", "SH", iif(SecurityID like "[03]%", "SZ", "Unknown")) as Exchange
+    from lambdaResult
+    
+    if (endDate == startDate or isNull(endDate)) {
+        // 单日模式
+        preview = select top 20 
+            Exchange,
+            SecurityID,
+            Date,
+            Kyle1985_Lambda_V3 as "Kyle1985_λ",
+            Aldridge_Lambda_OLS_LR as "OLS_LR",
+            Aldridge_Lambda_OLS_Trade as "OLS_Trade",
+            Aldridge_Lambda_OLS_LR_Classic as "OLS_LR_Classic"
+        from lambdaResult_withExchange 
+        order by Exchange, SecurityID
+    } else {
+        // 多日模式
+        preview = select top 20 
+            Date,
+            Exchange,
+            SecurityID,
+            Kyle1985_Lambda_V3 as "Kyle1985_λ",
+            Aldridge_Lambda_OLS_LR as "OLS_LR",
+            Aldridge_Lambda_OLS_Trade as "OLS_Trade",
+            Aldridge_Lambda_OLS_LR_Classic as "OLS_LR_Classic"
+        from lambdaResult_withExchange 
+        order by Date, Exchange, SecurityID
+    }
+    
+    print(preview)
+    
+    // 按交易所统计
+    if (exchangeMode == "BOTH") {
+        print("\n【交易所统计】")
+        // 先计算每个交易所的基本统计
+        exchangeStats_temp = select 
+            Exchange,
+            count(*) as RecordCount,
+            avg(Kyle1985_Lambda_V3) as Avg_Kyle1985_Lambda,
+            avg(Aldridge_Lambda_OLS_Trade) as Avg_OLS_Trade
+        from lambdaResult_withExchange
+        group by Exchange
+        
+        // 分别计算每个交易所的股票数量
+        stockCount_temp = select Exchange, count(*) as StockCount 
+        from (select distinct Exchange, SecurityID from lambdaResult_withExchange)
+        group by Exchange
+        
+        // 合并结果
+        exchangeStats = lj(exchangeStats_temp, stockCount_temp, `Exchange)
+        print(exchangeStats)
+    }
+} else {
+    print("\n[警告] 无有效结果")
+}
+
+// 比较三种 NVOL 计算方式的相关性
+if (!isVoid(lambdaResult) and rows(lambdaResult) > 0) {
+    print("\n【三种NVOL计算方式的相关性分析】(结果保存在变量 corrAnalysis)")
+    corrAnalysis = select 
+        corr(Aldridge_Lambda_OLS_LR, Aldridge_Lambda_OLS_Trade) as "OLS: LR vs Trade",
+        corr(Aldridge_Lambda_OLS_LR, Aldridge_Lambda_OLS_LR_Classic) as "OLS: LR vs LR_Classic",
+        corr(Aldridge_Lambda_OLS_Trade, Aldridge_Lambda_OLS_LR_Classic) as "OLS: Trade vs LR_Classic"
+    from lambdaResult 
+    where isValid(Aldridge_Lambda_OLS_LR) and isValid(Aldridge_Lambda_OLS_Trade) and isValid(Aldridge_Lambda_OLS_LR_Classic)
+    print(corrAnalysis)
+}
+
+// ===================================================================================================
+// 【Spearman 秩相关系数分析】各种 λ 方法之间的 Spearman 相关性
+// ===================================================================================================
+print("\n")
+print("================================================================================")
+print("【Spearman 秩相关系数分析】各种 λ 方法之间的相关性")
+print("================================================================================")
+print("")
+
+// 计算所有方法之间的 Spearman 相关系数矩阵
+print("【Spearman 相关系数矩阵】")
+print("")
+
+// 1. Kyle1985 vs 其他方法
+spearman_Kyle_OLS_LR = exec spearmanr(Kyle1985_Lambda_V3, Aldridge_Lambda_OLS_LR) from lambdaResult 
+                       where isValid(Kyle1985_Lambda_V3) and isValid(Aldridge_Lambda_OLS_LR)
+spearman_Kyle_OLS_Trade = exec spearmanr(Kyle1985_Lambda_V3, Aldridge_Lambda_OLS_Trade) from lambdaResult 
+                          where isValid(Kyle1985_Lambda_V3) and isValid(Aldridge_Lambda_OLS_Trade)
+spearman_Kyle_OLS_LR_Classic = exec spearmanr(Kyle1985_Lambda_V3, Aldridge_Lambda_OLS_LR_Classic) from lambdaResult 
+                               where isValid(Kyle1985_Lambda_V3) and isValid(Aldridge_Lambda_OLS_LR_Classic)
+
+// 2. OLS_LR vs 其他方法
+spearman_OLS_LR_Trade = exec spearmanr(Aldridge_Lambda_OLS_LR, Aldridge_Lambda_OLS_Trade) from lambdaResult 
+                        where isValid(Aldridge_Lambda_OLS_LR) and isValid(Aldridge_Lambda_OLS_Trade)
+spearman_OLS_LR_LR_Classic = exec spearmanr(Aldridge_Lambda_OLS_LR, Aldridge_Lambda_OLS_LR_Classic) from lambdaResult 
+                             where isValid(Aldridge_Lambda_OLS_LR) and isValid(Aldridge_Lambda_OLS_LR_Classic)
+
+// 3. OLS_Trade vs OLS_LR_Classic
+spearman_OLS_Trade_LR_Classic = exec spearmanr(Aldridge_Lambda_OLS_Trade, Aldridge_Lambda_OLS_LR_Classic) from lambdaResult 
+                                where isValid(Aldridge_Lambda_OLS_Trade) and isValid(Aldridge_Lambda_OLS_LR_Classic)
+
+// 定义格式化函数
+def fmtCorr(x) {
+    if (isNull(x) or !isValid(x)) {
+        return "   N/A  "
+    }
+    return lpad(string(round(x, 4)), 8, " ")
+}
+
+// 打印 Spearman 相关系数矩阵
+print("┌──────────────────┬──────────┬──────────┬──────────┬──────────┐")
+print("│                  │ Kyle1985 │  OLS_LR  │OLS_Trade │LR_Classic│")
+print("├──────────────────┼──────────┼──────────┼──────────┼──────────┤")
+print("│ Kyle1985         │  1.0000  │" + fmtCorr(spearman_Kyle_OLS_LR[0]) + "│" + fmtCorr(spearman_Kyle_OLS_Trade[0]) + "│" + fmtCorr(spearman_Kyle_OLS_LR_Classic[0]) + "│")
+print("│ OLS_LR           │" + fmtCorr(spearman_Kyle_OLS_LR[0]) + "│  1.0000  │" + fmtCorr(spearman_OLS_LR_Trade[0]) + "│" + fmtCorr(spearman_OLS_LR_LR_Classic[0]) + "│")
+print("│ OLS_Trade        │" + fmtCorr(spearman_Kyle_OLS_Trade[0]) + "│" + fmtCorr(spearman_OLS_LR_Trade[0]) + "│  1.0000  │" + fmtCorr(spearman_OLS_Trade_LR_Classic[0]) + "│")
+print("│ OLS_LR_Classic   │" + fmtCorr(spearman_Kyle_OLS_LR_Classic[0]) + "│" + fmtCorr(spearman_OLS_LR_LR_Classic[0]) + "│" + fmtCorr(spearman_OLS_Trade_LR_Classic[0]) + "│  1.0000  │")
+print("└──────────────────┴──────────┴──────────┴──────────┴──────────┘")
+print("")
+
+// 将 Spearman 相关系数保存到表格
+spearmanMatrix = table(
+    ["Kyle1985", "OLS_LR", "OLS_Trade", "OLS_LR_Classic"] as Method,
+    [1.0, spearman_Kyle_OLS_LR[0], spearman_Kyle_OLS_Trade[0], spearman_Kyle_OLS_LR_Classic[0]] as Kyle1985,
+    [spearman_Kyle_OLS_LR[0], 1.0, spearman_OLS_LR_Trade[0], spearman_OLS_LR_LR_Classic[0]] as OLS_LR,
+    [spearman_Kyle_OLS_Trade[0], spearman_OLS_LR_Trade[0], 1.0, spearman_OLS_Trade_LR_Classic[0]] as OLS_Trade,
+    [spearman_Kyle_OLS_LR_Classic[0], spearman_OLS_LR_LR_Classic[0], spearman_OLS_Trade_LR_Classic[0], 1.0] as OLS_LR_Classic
+)
+
+print("【Spearman 相关系数矩阵】保存在变量 spearmanMatrix 中")
+print("")
+print("【解读说明】")
+print("  - Spearman 相关系数衡量两个变量排名的一致性，范围 [-1, 1]")
+print("  - 相关系数 > 0.7: 高度正相关，两种方法排序结果相似")
+print("  - 相关系数 0.4~0.7: 中度正相关")
+print("  - 相关系数 < 0.4: 低度相关，两种方法差异较大")
+print("")
+print("【OLS_Trade vs OLS_LR_Classic 比较】")
+print("  - OLS_Trade: 使用逐笔成交数据，根据订单号判断主动方 (精确)")
+print("  - OLS_LR_Classic: 使用快照数据，根据 Lee-Ready 规则估计主动方 (近似)")
+print("  - 两者高相关说明 Lee-Ready 规则的估计效果较好")
+print("")
+
+print("\n")
+print("================================================================================")
+print("脚本执行完毕!")
+print("================================================================================")
+print("")
+print("【输出字段说明】")
+print("┌─────────────────────────────────┬───────────────────────────────────────────┐")
+print("│ 字段名                          │ 说明                                      │")
+print("├─────────────────────────────────┼───────────────────────────────────────────┤")
+print("│ Kyle1985_Lambda_V3              │ Kyle (1985) 理论版 λ = sqrt(Σ_0/σ_u^2)   │")
+print("│                                 │ 【σ_u^2 使用逐笔成交净订单流方差】        │")
+print("│ Kyle1985_Sigma0                 │ 私人信息初始方差 Σ_0                      │")
+print("│ Kyle1985_SigmaU2                │ 噪声交易瞬时方差 σ_u^2 (逐笔净订单流)     │")
+print("│ Kyle1985_InfoAsymmetry          │ 信息不对称程度 = sqrt(Σ_0)                │")
+print("│ Kyle1985_NoiseIntensity         │ 噪声交易强度 = sqrt(σ_u^2)                │")
+print("├─────────────────────────────────┼───────────────────────────────────────────┤")
+print("│ Aldridge_Lambda_OLS_LR          │ Aldridge OLS版 λ (挂单量方式)             │")
+print("│ Aldridge_Lambda_OLS_Trade       │ Aldridge OLS版 λ (逐笔成交, 订单号判断)   │")
+print("│ Aldridge_Lambda_OLS_LR_Classic  │ Aldridge OLS版 λ (Lee-Ready 经典规则)     │")
+print("│ OLS_R2_*                        │ OLS 回归的 R² 值                          │")
+print("├─────────────────────────────────┼───────────────────────────────────────────┤")
+print("│ Amihud_Illiquidity              │ Amihud (2002) 非流动性指标 (均值)         │")
+print("│                                 │ 公式: 平均(|Return| / Volume)             │")
+print("│ Amihud_Illiquidity_Median       │ Amihud 非流动性指标 (中位数)              │")
+print("│ Amihud_Illiquidity_Std          │ Amihud 非流动性指标 (标准差)              │")
+print("└─────────────────────────────────┴───────────────────────────────────────────┘")
+print("")
+print("【三种 NVOL 计算方式说明】")
+print("  方式A【公式(6)】买一/卖一挂单量: NVOL = AskVolume1 - BidVolume1 (卖一-买一)")
+print("  方式B【公式(7)】逐笔成交: NVOL = S_t^a - S_t^b (订单号判断主动买卖)")
+print("  方式C【Lee-Ready】经典规则: 成交价与中点价比较判断主动买卖")
+print("")
+print("【Lee-Ready (1991) 经典规则说明】")
+print("  - 成交价 > (Bid+Ask)/2 → 判定为主动买 (买方吃卖方挂单)")
+print("  - 成交价 < (Bid+Ask)/2 → 判定为主动卖 (卖方吃买方挂单)")
+print("  - 成交价 = 中点价 → Tick Test: 价格上涨为主动买，下跌为主动卖")
+print("  - 优点: 只需快照数据，不需要逐笔成交数据")
+print("  - 缺点: 是估计值，精度不如逐笔数据直接判断")
+print("")
+print("【Amihud (2002) 非流动性指标说明】")
+print("  - 公式: Amihud_Illiquidity = E[|Return| / Volume]")
+print("  - 含义: 每 1 元成交量带来的价格变化幅度 (单位: 万元⁻¹)")
+print("  - 解释: 数值越大 → 流动性越差，市场对交易反应越灵敏")
+print("  - 应用: 衡量交易成本，评估市场效率，参考指标与 λ 对比")
+print("  - 计算: 去除 [1%, 99%] 极值后的均值、中位数和标准差")
+print("")
+print("【后续使用说明】")
+print("1. 结果变量: lambdaResult (包含 Date 列)")
+print("2. 查看完整结果: select * from lambdaResult")
+print("3. 筛选挂单量方式 OLS 显著结果: select * from lambdaResult where OLS_pvalue_LR < 0.05")
+print("4. 筛选逐笔成交方式 OLS 显著结果: select * from lambdaResult where OLS_pvalue_Trade < 0.05")
+print("5. 筛选 Lee-Ready 方式 OLS 显著结果: select * from lambdaResult where OLS_pvalue_LR_Classic < 0.05")
+if (endDate == startDate or isNull(endDate)) {
+    print("6. CSV文件位置: " + getHomeDir() + "/kyle_lambda_results_2300017412_" + string(startDate) + ".csv")
+} else {
+    print("6. CSV文件位置: " + getHomeDir() + "/kyle_lambda_results_2300017412_" + string(startDate) + "_to_" + string(endDate) + ".csv")
+}
+print("")
+print("【多日分析使用说明】")
+print("- 按日期查询: select * from lambdaResult where Date = 2025.07.22")
+print("- 日期统计: select Date, count(*), avg(Aldridge_Lambda_OLS_Trade) from lambdaResult group by Date")
+print("- 面板数据: 按 (Date, SecurityID) 组织，可用于面板回归分析")
+print("")
+
+// ===================================================================================================
+// 附录: 其他可选分析
+// ===================================================================================================
+
+/**
+ * 可选分析1: 比较两种 NVOL 计算方式的差异
+ */
+// nvolComparison = select 
+//     SecurityID,
+//     Aldridge_Lambda_OLS_LR,
+//     Aldridge_Lambda_OLS_Trade,
+//     abs(Aldridge_Lambda_OLS_LR - Aldridge_Lambda_OLS_Trade) as Diff_OLS
+// from lambdaResult
+// where isValid(Aldridge_Lambda_OLS_LR) and isValid(Aldridge_Lambda_OLS_Trade)
+// order by Diff_OLS desc
+
+/**
+ * 可选分析2: 按流动性分组统计
+ */
+// liquidityGroups = select 
+//     SecurityID,
+//     Aldridge_Lambda_OLS_Trade,
+//     iif(Aldridge_Lambda_OLS_Trade < 0.001, "高流动性",
+//         iif(Aldridge_Lambda_OLS_Trade < 0.01, "中等流动性", "低流动性")) as LiquidityGroup
+// from lambdaResult
+// where isValid(Aldridge_Lambda_OLS_Trade)
+
+/**
+ * 可选分析3: λ 与其他流动性指标的相关性矩阵
+ */
+// corrMatrix = select 
+//     corr(Aldridge_Lambda_OLS_LR, Aldridge_Lambda_OLS_Trade) as corr_OLS_LR_Trade
+// from lambdaResult
+// where isValid(Aldridge_Lambda_OLS_Trade)
